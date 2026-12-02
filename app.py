@@ -13,12 +13,12 @@ from engine import (
     hitung_gerhana_tahunan,
 )
 
-st.set_page_config(page_title="KawakibCalc — OneStopCalc Falak", page_icon="🌙", layout="wide")
+st.set_page_config(page_title="KawakibCalc — Hisab Rukyat Digital", page_icon="🌙", layout="wide")
 
-st.title("🌙 KawakibCalc v2.0 (OneStopCalc)")
+st.title("🌙 KawakibCalc v2.1")
 st.caption(
-    "Platform Hisab Multi-Algoritma (JPL DE421, JPL DE440s, MoonCalc 6.0 Classic & Jean Meeus) — "
-    "Kawakib Institute | Terinspirasi dari MoonCalc 6.0 (Dr. Monzur Ahmed)"
+    "Platform Hisab Multi-Algoritma (MoonCalc 6.0, JPL DE430/DE421/DE440s, Epemeris Meeus & Klasik Newcomb-Brown) — "
+    "Kawakib Institute"
 )
 
 MARKAZ_INDONESIA = [
@@ -215,7 +215,7 @@ if mode == "1. Tabel Ringkasan Markaz (4 Layar)":
 
         with tab4:
             teks_laporan = f"""====================================================================
-KAWAKIBCALC v2.0 (ONESTOPCALC) - TABEL DATA HISAB BULAN & HILAL
+KAWAKIBCALC v2.1 - TABEL DATA HISAB BULAN & HILAL
 Kawakib Institute | Inspired by MoonCalc 6.0 by Dr. Monzur Ahmed
 ====================================================================
 Algoritma   : {meta['Algoritma']}
@@ -328,11 +328,11 @@ elif mode == "3. Rekap Format Sinkronisasi Kemenag":
         )
 
 # ==============================================================================
-# MODE 4: KOMPARASI MULTI-ALGORITMA (ONESTOPCALC)
+# MODE 4: KOMPARASI MULTI-ALGORITMA
 # ==============================================================================
 elif mode == "4. Komparasi Multi-Algoritma":
-    st.subheader(f"Komparasi 4 Algoritma Hisab Sekaligus — {tgl}")
-    st.info("Menyandingkan JPL DE421, JPL DE440s, MoonCalc 6.0 Classic (ΔT 2001), dan Jean Meeus Modern (IERS ΔT) secara bersamaan.")
+    st.subheader(f"Komparasi 6 Algoritma Hisab Sekaligus — {tgl}")
+    st.info("Menyandingkan MoonCalc 6.0 Classic, JPL DE430, JPL DE421, JPL DE440s, Epemeris Meeus Modern, dan Klasik Newcomb-Brown.")
     nama_kota, lat, lon, elev, tz = widget_pilih_markaz("m4")
 
     if st.button("Bandingkan Semua Algoritma", type="primary"):

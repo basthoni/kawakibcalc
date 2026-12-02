@@ -1,25 +1,26 @@
 import io
-from datetime import datetime, time, date
+from datetime import datetime, time
 import streamlit as st
 import pandas as pd
 from engine import (
+    DAFTAR_ALGORITMA,
     deg_to_dms,
     ra_to_hms,
     hisab_lengkap_markaz,
     hisab_ghurub,
+    komparasi_semua_algoritma,
     susun_baris_rekap_kemenag,
     hitung_gerhana_tahunan,
 )
 
-st.set_page_config(page_title="KawakibCalc — Hisab Rukyat Digital", page_icon="🌙", layout="wide")
+st.set_page_config(page_title="KawakibCalc — OneStopCalc Falak", page_icon="🌙", layout="wide")
 
-st.title("🌙 KawakibCalc v1.2")
+st.title("🌙 KawakibCalc v2.0 (OneStopCalc)")
 st.caption(
-    "Aplikasi Web Hisab Posisi Bulan, Visibilitas Hilal & Rekap Sinkronisasi — Kawakib Institute | "
-    "Terinspirasi dari MoonCalc 6.0 (Dr. Monzur Ahmed)"
+    "Platform Hisab Multi-Algoritma (JPL DE421, JPL DE440s, MoonCalc 6.0 Classic & Jean Meeus) — "
+    "Kawakib Institute | Terinspirasi dari MoonCalc 6.0 (Dr. Monzur Ahmed)"
 )
 
-# 46 Markaz Provinsi, Lokasi Rukyat Utama & Titik Ekstrem Indonesia
 MARKAZ_INDONESIA = [
     ("Sabang (Titik Barat)", 5.8942, 95.3214, 10, 7.0),
     ("Banda Aceh (Lhoknga)", 5.4650, 95.2430, 10, 7.0),
@@ -69,7 +70,6 @@ MARKAZ_INDONESIA = [
     ("Merauke (Titik Timur)", -8.4932, 140.4018, 10, 9.0),
 ]
 
-# Paket Tanggal 29 Sesuai Sheet Kemenag
 PAKET_1448H = [
     ("Ramadan 1448 H", datetime(2027, 2, 7)),
     ("Syawal 1448 H", datetime(2027, 3, 8)),
@@ -92,29 +92,30 @@ PAKET_2028M = [
 ]
 
 with st.sidebar:
-    st.header("Pengaturan Hisab")
+    st.header("Pengaturan Mesin Hisab")
+    algoritma_aktif = st.selectbox("Pilih Algoritma / Epemeris", DAFTAR_ALGORITMA)
     tgl = st.date_input("Tanggal Pengamatan")
     jam_pilihan = st.time_input("Jam Waktu Pilihan (Layar 1)", value=time(18, 0, 0))
     refraksi = st.checkbox("Koreksi Refraksi Atmosfer", value=True)
+    st.divider()
     mode = st.radio(
         "Pilih Menu KawakibCalc",
         [
             "1. Tabel Ringkasan Markaz (4 Layar)",
             "2. Pemindaian Massal Indonesia",
             "3. Rekap Format Sinkronisasi Kemenag",
-            "4. Daftar Gerhana Tahunan",
+            "4. Komparasi Multi-Algoritma",
+            "5. Daftar Gerhana Tahunan",
         ],
     )
 
-# ==============================================================================
-# MODE 1: TABEL RINGKASAN MARKAZ (ALA 4 LAYAR MOONCALC 6.0)
-# ==============================================================================
-if mode == "1. Tabel Ringkasan Markaz (4 Layar)":
+
+def widget_pilih_markaz(kunci: str):
     pilihan_preset = st.selectbox(
         "Pilih Cepat Markaz Indonesia (atau isi manual di bawah)",
         ["-- Input Manual --"] + [m[0] for m in MARKAZ_INDONESIA],
+        key=f"preset_{kunci}",
     )
-
     def_nama, def_lat, def_lon, def_elev, def_tz = "Semarang (UIN Walisongo)", -6.9918, 110.3482, 50.0, 7.0
     if pilihan_preset != "-- Input Manual --":
         for m in MARKAZ_INDONESIA:
@@ -123,21 +124,30 @@ if mode == "1. Tabel Ringkasan Markaz (4 Layar)":
                 break
 
     c1, c2, c3, c4, c5 = st.columns([2, 1.2, 1.2, 1, 1])
-    nama_kota = c1.text_input("Nama Markaz", value=def_nama)
-    lat = c2.number_input("Lintang (+LU / -LS)", value=def_lat, format="%.4f")
-    lon = c3.number_input("Bujur (+BT / -BB)", value=def_lon, format="%.4f")
-    elev = c4.number_input("Elevasi (mdpl)", value=def_elev)
+    nama_kota = c1.text_input("Nama Markaz", value=def_nama, key=f"nama_{kunci}")
+    lat = c2.number_input("Lintang (+LU / -LS)", value=def_lat, format="%.4f", key=f"lat_{kunci}")
+    lon = c3.number_input("Bujur (+BT / -BB)", value=def_lon, format="%.4f", key=f"lon_{kunci}")
+    elev = c4.number_input("Elevasi (mdpl)", value=def_elev, key=f"elev_{kunci}")
     tz_idx = [7.0, 8.0, 9.0].index(def_tz)
-    tz = c5.selectbox("Zona Waktu", [7.0, 8.0, 9.0], index=tz_idx, format_func=lambda x: f"UTC+{int(x)}")
+    tz = c5.selectbox("Zona Waktu", [7.0, 8.0, 9.0], index=tz_idx, format_func=lambda x: f"UTC+{int(x)}", key=f"tz_{kunci}")
+    return nama_kota, lat, lon, elev, tz
+
+
+# ==============================================================================
+# MODE 1: TABEL RINGKASAN MARKAZ (ALA 4 LAYAR MOONCALC 6.0)
+# ==============================================================================
+if mode == "1. Tabel Ringkasan Markaz (4 Layar)":
+    nama_kota, lat, lon, elev, tz = widget_pilih_markaz("m1")
 
     if st.button("Hitung 4 Layar Data Bulan", type="primary"):
         dt_gabung = datetime.combine(tgl, jam_pilihan)
-        data = hisab_lengkap_markaz(nama_kota, lat, lon, elev, tz, dt_gabung, refraksi)
+        data = hisab_lengkap_markaz(nama_kota, lat, lon, elev, tz, dt_gabung, refraksi, algoritma_aktif)
         meta = data["meta"]
         l1 = data["layar1_user"]
         l2 = data["layar2_ghurub"]
         l3 = data["layar3_min5"]
 
+        st.caption(f"Mesin Aktif: **{meta['Algoritma']}** | ΔT: **{meta['Delta_T_Detik']} detik**")
         tab1, tab2, tab3, tab4 = st.tabs([
             "Layar 1: Waktu Pilihan",
             "Layar 2: Saat Ghurub",
@@ -205,9 +215,10 @@ if mode == "1. Tabel Ringkasan Markaz (4 Layar)":
 
         with tab4:
             teks_laporan = f"""====================================================================
-KAWAKIBCALC v1.2 - TABEL DATA HISAB BULAN & HILAL
+KAWAKIBCALC v2.0 (ONESTOPCALC) - TABEL DATA HISAB BULAN & HILAL
 Kawakib Institute | Inspired by MoonCalc 6.0 by Dr. Monzur Ahmed
 ====================================================================
+Algoritma   : {meta['Algoritma']}
 Markaz      : {meta['Kota']} (Lat: {meta['Lintang']}, Lon: {meta['Bujur']}, Elev: {meta['Elevasi_m']} m)
 Zona Waktu  : {meta['Zona_Waktu']} | Refraksi: {meta['Refraksi']} | Delta T: {meta['Delta_T_Detik']} dtk
 Ijtimak     : {meta['Ijtimak']}
@@ -238,9 +249,10 @@ Kriteria Odeh        : V = {l2['Odeh_V']} -> {l2['Odeh_Status']}
 # ==============================================================================
 elif mode == "2. Pemindaian Massal Indonesia":
     st.subheader(f"Rekap Visibilitas Hilal 46 Markaz Indonesia — {tgl}")
+    st.caption(f"Algoritma Aktif: **{algoritma_aktif}**")
     if st.button("Jalankan Pemindaian Indonesia", type="primary"):
         baris = [
-            hisab_ghurub(nama, lat, lon, elev, tz, tgl.year, tgl.month, tgl.day, refraksi)
+            hisab_ghurub(nama, lat, lon, elev, tz, tgl.year, tgl.month, tgl.day, refraksi, algoritma_aktif)
             for nama, lat, lon, elev, tz in MARKAZ_INDONESIA
         ]
         df = pd.DataFrame(baris)
@@ -264,16 +276,16 @@ elif mode == "2. Pemindaian Massal Indonesia":
         st.download_button(
             label="📥 Unduh Rekap Lengkap Excel (.xlsx)",
             data=buf.getvalue(),
-            file_name=f"KawakibCalc_46_Markaz_Indonesia_{tgl}.xlsx",
+            file_name=f"KawakibCalc_46_Markaz_{tgl}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
 # ==============================================================================
-# MODE 3: REKAP FORMAT SINKRONISASI KEMENAG (PERSIS KOLOM GOOGLE SHEET)
+# MODE 3: REKAP FORMAT SINKRONISASI KEMENAG
 # ==============================================================================
 elif mode == "3. Rekap Format Sinkronisasi Kemenag":
-    st.subheader("Rekap Format Google Sheet Sinkronisasi Kemenag (Baris Sistem: Moon Calc)")
-    st.info("Kolom °, ′, ″ pada Tinggi dan Elongasi Geosentris sudah dipisah per sel agar tinggal salin-tempel ke Google Sheet Kemenag.")
+    st.subheader("Rekap Format Google Sheet Sinkronisasi Kemenag")
+    st.caption(f"Algoritma Aktif: **{algoritma_aktif}** — Kolom °, ′, ″ dipisah per sel siap salin ke Google Sheet.")
 
     paket = st.radio(
         "Pilih Paket Tab Sheet Kemenag:",
@@ -287,18 +299,20 @@ elif mode == "3. Rekap Format Sinkronisasi Kemenag":
     if st.button("Susun Rekap Format Kemenag", type="primary"):
         if paket.startswith("Tab 1"):
             daftar_target = PAKET_1448H
-            nama_file = "Rekap_Kemenag_MoonCalc_1448H.xlsx"
+            nama_file = "Rekap_Kemenag_1448H.xlsx"
         elif paket.startswith("Tab 2"):
             daftar_target = PAKET_2028M
-            nama_file = "Rekap_Kemenag_MoonCalc_2028M.xlsx"
+            nama_file = "Rekap_Kemenag_2028M.xlsx"
         else:
             daftar_target = [(f"Bulan Target ({tgl})", datetime(tgl.year, tgl.month, tgl.day))]
-            nama_file = f"Rekap_Kemenag_MoonCalc_{tgl}.xlsx"
+            nama_file = f"Rekap_Kemenag_{tgl}.xlsx"
 
         hasil_rekap = []
         progress = st.progress(0)
         for idx, (nama_bln, dt_29) in enumerate(daftar_target):
-            hasil_rekap.append(susun_baris_rekap_kemenag(nama_bln, dt_29, MARKAZ_INDONESIA, refraksi))
+            hasil_rekap.append(
+                susun_baris_rekap_kemenag(nama_bln, dt_29, MARKAZ_INDONESIA, refraksi, algoritma_aktif)
+            )
             progress.progress((idx + 1) / len(daftar_target))
 
         df_kemenag = pd.DataFrame(hasil_rekap)
@@ -314,7 +328,29 @@ elif mode == "3. Rekap Format Sinkronisasi Kemenag":
         )
 
 # ==============================================================================
-# MODE 4: DAFTAR GERHANA TAHUNAN (MENU 8 MOONCALC)
+# MODE 4: KOMPARASI MULTI-ALGORITMA (ONESTOPCALC)
+# ==============================================================================
+elif mode == "4. Komparasi Multi-Algoritma":
+    st.subheader(f"Komparasi 4 Algoritma Hisab Sekaligus — {tgl}")
+    st.info("Menyandingkan JPL DE421, JPL DE440s, MoonCalc 6.0 Classic (ΔT 2001), dan Jean Meeus Modern (IERS ΔT) secara bersamaan.")
+    nama_kota, lat, lon, elev, tz = widget_pilih_markaz("m4")
+
+    if st.button("Bandingkan Semua Algoritma", type="primary"):
+        hasil_komp = komparasi_semua_algoritma(nama_kota, lat, lon, elev, tz, tgl.year, tgl.month, tgl.day, refraksi)
+        df_komp = pd.DataFrame(hasil_komp)
+        st.dataframe(df_komp, use_container_width=True, hide_index=True)
+
+        buf = io.BytesIO()
+        df_komp.to_excel(buf, index=False, engine="openpyxl")
+        st.download_button(
+            label="📥 Unduh Komparasi Multi-Algoritma (.xlsx)",
+            data=buf.getvalue(),
+            file_name=f"Komparasi_Algoritma_{nama_kota.replace(' ', '_')}_{tgl}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+# ==============================================================================
+# MODE 5: DAFTAR GERHANA TAHUNAN (MENU 8 MOONCALC)
 # ==============================================================================
 else:
     st.subheader("Daftar Gerhana Matahari & Bulan Tahunan (Menu 8 MoonCalc)")

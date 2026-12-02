@@ -13,16 +13,20 @@ eph_de421 = load('de421.bsp')
 @st.cache_resource
 def get_ephemeris(kode: str):
     """Memuat epemeris Skyfield secara efisien dan ter-cache."""
+    if kode == "de430":
+        return load('de430.bsp')
     if kode == "de440s":
         return load('de440s.bsp')
     return eph_de421
 
 
 DAFTAR_ALGORITMA = [
+    "MoonCalc 6.0 Classic (Meeus + ΔT 2001)",
+    "JPL DE430 (Standar IAU / No. 24)",
     "JPL DE421 (Modern IERS ΔT)",
     "JPL DE440s (Ephemeris Terkini NASA)",
-    "MoonCalc 6.0 Classic (Meeus + ΔT 2001)",
-    "Jean Meeus Modern (VSOP87/ELP + IERS ΔT)",
+    "Ephemeris / Meeus Modern (Irsyadul Murid / WinHisab)",
+    "Klasik Newcomb (1895) + E.W. Brown (1919)",
 ]
 
 NAMA_HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Ahad"]
@@ -147,7 +151,7 @@ def evaluasi_kriteria(alt_topo: float, arcv_geo: float, elong_geo: float,
 
 
 # ==============================================================================
-# MESIN 1 & 2: EPHEMERIS JPL SKYFIELD (DE421 & DE440s)
+# MESIN JPL SKYFIELD (DE421, DE430 & DE440s)
 # ==============================================================================
 def _cari_fase_apsis_skyfield(eph, t_ref):
     earth, moon = eph['earth'], eph['moon']
@@ -335,9 +339,8 @@ def _hisab_lengkap_skyfield(kode_eph: str, label_algo: str, nama: str, lat: floa
 
 
 # ==============================================================================
-# MESIN 3 & 4: JEAN MEEUS ANALITIK (MOONCALC 6.0 CLASSIC & MEEUS MODERN)
+# MESIN ANALITIK: JEAN MEEUS (MOONCALC 6.0 / EPHEMERIS) & NEWCOMB-BROWN (1895/1919)
 # ==============================================================================
-# Suku periodik utama ELP 2000-82 (Meeus Ch. 47 Tabel 47.A & 47.B)
 _ELP_LR = [
     (0, 0, 1, 0, 6288774, -20905355),
     (2, 0, -1, 0, 1274027, -3699111),
@@ -427,13 +430,115 @@ def _utc_from_jd(jd: float) -> datetime:
     return datetime(year, month, day, tzinfo=timezone.utc) + timedelta(seconds=rem_sec)
 
 
-def _delta_t_sec(jd_ut: float, mode_2001: bool) -> float:
-    if mode_2001:
-        # Polinomial Espenak/Meeus era 2001 (dipakai program era MoonCalc 6.0)
-        year_float = 2000.0 + (jd_ut - 2451545.0) / 365.25
-        t = year_float - 2000.0
+def _delta_t_sec(jd_ut: float, mode_analitik: str) -> float:
+    if mode_analitik == "mooncalc_2001":
+        # Polinomial Espenak/Meeus era 2001 (MoonCalc 6.0)
+        t = (jd_ut - 2451545.0) / 365.25
         return 62.92 + 0.32217 * t + 0.005589 * (t ** 2)
+    if mode_analitik == "newcomb_brown":
+        # Rumus klasik Spencer Jones / Clemence era Newcomb-Brown (epoch 1900.0)
+        t1900 = (jd_ut - 2415020.0) / 36525.0
+        return 24.349 + 72.318 * t1900 + 29.950 * (t1900 ** 2)
     return float(ts.ut1_jd(jd_ut).delta_t)
+
+
+def _newcomb_brown_ecliptic(jde: float) -> dict:
+    """Teori Matahari Simon Newcomb (1895) + Teori Bulan E.W. Brown (1919)."""
+    t = (jde - 2415020.0) / 36525.0
+    t2 = t * t
+    t3 = t2 * t
+
+    # 1. Simon Newcomb (1895) - Tables of the Sun
+    l_sun = (279.69668 + 36000.76892 * t + 0.0003025 * t2) % 360.0
+    m_sun = (358.47583 + 35999.04975 * t - 0.000150 * t2 - 0.0000033 * t3) % 360.0
+    m_sun_rad = math.radians(m_sun)
+    ecc = 0.01675104 - 0.0000418 * t - 0.000000126 * t2
+    c_sun = (
+        (1.919460 - 0.004789 * t - 0.000014 * t2) * math.sin(m_sun_rad)
+        + (0.020094 - 0.000100 * t) * math.sin(2.0 * m_sun_rad)
+        + 0.000293 * math.sin(3.0 * m_sun_rad)
+    )
+    sun_true_lon = (l_sun + c_sun) % 360.0
+    sun_true_anom = math.radians(m_sun + c_sun)
+    r_sun_au = (1.0000002 * (1.0 - ecc * ecc)) / (1.0 + ecc * math.cos(sun_true_anom))
+    omega = 259.18 - 1934.142 * t
+    omega_rad = math.radians(omega)
+    sun_app_lon = (sun_true_lon - 0.00569 - 0.00479 * math.sin(omega_rad)) % 360.0
+
+    # Obliquity & Nutasi Newcomb
+    l_rad = math.radians(l_sun)
+    d_psi = (-17.2327 * math.sin(omega_rad) - 1.2729 * math.sin(2.0 * l_rad)) / 3600.0
+    d_eps = (9.2100 * math.cos(omega_rad) + 0.5522 * math.cos(2.0 * l_rad)) / 3600.0
+    eps0 = 23.452294 - 0.0130125 * t - 0.00000164 * t2 + 0.000000503 * t3
+    eps = eps0 + d_eps
+
+    # 2. E.W. Brown (1919) - Tables of the Motion of the Moon (Epoch 1900.0)
+    lp = (270.434164 + 481267.883142 * t - 0.001133 * t2 + 0.0000019 * t3) % 360.0
+    mp = (296.104608 + 477198.849108 * t + 0.009192 * t2 + 0.0000144 * t3) % 360.0
+    d_arg = (350.737486 + 445267.114217 * t - 0.001436 * t2 + 0.0000019 * t3) % 360.0
+    f_arg = (11.250889 + 483202.025150 * t - 0.003211 * t2 - 0.0000003 * t3) % 360.0
+
+    mp_r = math.radians(mp)
+    d_r = math.radians(d_arg)
+    f_r = math.radians(f_arg)
+
+    # Suku periodik utama Brown (dalam detik busur)
+    dl_sec = (
+        22639.55 * math.sin(mp_r)
+        + 4586.45 * math.sin(2.0 * d_r - mp_r)
+        + 2369.91 * math.sin(2.0 * d_r)
+        + 769.02 * math.sin(2.0 * mp_r)
+        - 668.14 * math.sin(m_sun_rad)
+        - 411.61 * math.sin(2.0 * f_r)
+        + 211.66 * math.sin(2.0 * d_r - 2.0 * mp_r)
+        + 205.96 * math.sin(2.0 * d_r - m_sun_rad - mp_r)
+        + 191.95 * math.sin(2.0 * d_r + mp_r)
+        + 165.15 * math.sin(2.0 * d_r - m_sun_rad)
+        + 147.69 * math.sin(mp_r - m_sun_rad)
+        - 125.15 * math.sin(d_r)
+        - 109.67 * math.sin(mp_r + m_sun_rad)
+        - 55.17 * math.sin(2.0 * d_r - 2.0 * f_r)
+        - 45.10 * math.sin(mp_r + 2.0 * f_r)
+        + 39.53 * math.sin(mp_r - 2.0 * f_r)
+        + 36.12 * math.sin(3.0 * mp_r)
+    )
+    moon_lon = (lp + dl_sec / 3600.0 + d_psi) % 360.0
+
+    # Lintang ekliptika Brown (detik busur)
+    db_sec = (
+        18461.40 * math.sin(f_r)
+        + 1010.18 * math.sin(mp_r + f_r)
+        + 999.70 * math.sin(f_r - mp_r)
+        + 623.66 * math.sin(2.0 * d_r - f_r)
+        + 199.49 * math.sin(2.0 * d_r - mp_r + f_r)
+        + 166.58 * math.sin(2.0 * d_r - mp_r - f_r)
+        + 117.26 * math.sin(2.0 * d_r + f_r)
+        + 61.91 * math.sin(2.0 * mp_r + f_r)
+        + 33.36 * math.sin(2.0 * d_r - m_sun_rad - f_r)
+        + 31.76 * math.sin(2.0 * mp_r - f_r)
+    )
+    moon_lat = db_sec / 3600.0
+
+    # Paralaks horizontal ekuatorial Brown (detik busur) -> Jarak km
+    hp_sec = (
+        3422.70
+        + 186.54 * math.cos(mp_r)
+        + 34.31 * math.cos(2.0 * d_r - mp_r)
+        + 28.23 * math.cos(2.0 * d_r)
+        + 10.17 * math.cos(2.0 * mp_r)
+        + 3.09 * math.cos(2.0 * d_r + mp_r)
+    )
+    moon_dist_km = 6378.14 / math.sin(math.radians(hp_sec / 3600.0))
+
+    return {
+        "sun_lon": sun_app_lon,
+        "sun_dist_km": r_sun_au * 149597870.7,
+        "moon_lon": moon_lon,
+        "moon_lat": moon_lat,
+        "moon_dist_km": moon_dist_km,
+        "eps": eps,
+        "d_psi": d_psi,
+    }
 
 
 def _meeus_ecliptic(jde: float) -> dict:
@@ -443,7 +548,6 @@ def _meeus_ecliptic(jde: float) -> dict:
     t3 = t2 * t
     t4 = t3 * t
 
-    # 1. Matahari (Meeus Ch. 25)
     l0 = (280.46646 + 36000.76983 * t + 0.0003032 * t2) % 360.0
     m_sun = (357.52911 + 35999.05029 * t - 0.0001537 * t2) % 360.0
     m_sun_rad = math.radians(m_sun)
@@ -460,7 +564,6 @@ def _meeus_ecliptic(jde: float) -> dict:
     omega_rad = math.radians(omega)
     sun_app_lon = (sun_true_lon - 0.00569 - 0.00478 * math.sin(omega_rad)) % 360.0
 
-    # 2. Obliquity & Nutasi (Meeus Ch. 22)
     lp_nut = math.radians(218.3165 + 481267.8813 * t)
     l0_rad = math.radians(l0)
     d_psi = (-17.20 * math.sin(omega_rad) - 1.32 * math.sin(2.0 * l0_rad) - 0.23 * math.sin(2.0 * lp_nut) + 0.21 * math.sin(2.0 * omega_rad)) / 3600.0
@@ -468,7 +571,6 @@ def _meeus_ecliptic(jde: float) -> dict:
     eps0 = 23.43929111 - (46.8150 * t + 0.00059 * t2 - 0.001813 * t3) / 3600.0
     eps = eps0 + d_eps
 
-    # 3. Bulan (Meeus Ch. 47)
     lp = (218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841.0 - t4 / 65194000.0) % 360.0
     d_arg = (297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868.0 - t4 / 113065000.0) % 360.0
     m_arg = (357.5291092 + 35999.0502909 * t - 0.0001536 * t2 + t3 / 24490000.0) % 360.0
@@ -480,8 +582,7 @@ def _meeus_ecliptic(jde: float) -> dict:
     a3 = math.radians(313.45 + 481266.484 * t)
     e_corr = 1.0 - 0.002516 * t - 0.0000074 * t2
 
-    sum_l = 0.0
-    sum_r = 0.0
+    sum_l, sum_r = 0.0, 0.0
     for cd, cm, cmp, cf, cl, cr in _ELP_LR:
         arg = math.radians(cd * d_arg + cm * m_arg + cmp * mp_arg + cf * f_arg)
         mult = (e_corr ** abs(cm)) if cm != 0 else 1.0
@@ -520,6 +621,12 @@ def _meeus_ecliptic(jde: float) -> dict:
     }
 
 
+def _hitung_ekliptika_analitik(jde: float, mode_analitik: str) -> dict:
+    if mode_analitik == "newcomb_brown":
+        return _newcomb_brown_ecliptic(jde)
+    return _meeus_ecliptic(jde)
+
+
 def _ecliptic_to_equatorial(lon_deg: float, lat_deg: float, eps_deg: float) -> tuple:
     lam = math.radians(lon_deg)
     bet = math.radians(lat_deg)
@@ -531,21 +638,19 @@ def _ecliptic_to_equatorial(lon_deg: float, lat_deg: float, eps_deg: float) -> t
     return ra_hours, dec_deg
 
 
-def _ukur_meeus_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
-                          refraksi: bool, mode_2001: bool) -> dict:
-    dt_sec = _delta_t_sec(jd_ut, mode_2001)
+def _ukur_analitik_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
+                            refraksi: bool, mode_analitik: str) -> dict:
+    dt_sec = _delta_t_sec(jd_ut, mode_analitik)
     jde = jd_ut + dt_sec / 86400.0
-    ecl = _meeus_ecliptic(jde)
+    ecl = _hitung_ekliptika_analitik(jde, mode_analitik)
 
     ra_s, dec_s = _ecliptic_to_equatorial(ecl["sun_lon"], 0.0, ecl["eps"])
     ra_m, dec_m = _ecliptic_to_equatorial(ecl["moon_lon"], ecl["moon_lat"], ecl["eps"])
 
-    # Greenwich Apparent Sidereal Time (Meeus Ch. 12)
     t_ut = (jd_ut - 2451545.0) / 36525.0
     gmst = (280.46061837 + 360.98564736629 * (jd_ut - 2451545.0) + 0.000387933 * (t_ut ** 2) - (t_ut ** 3) / 38710000.0) % 360.0
     gast = (gmst + ecl["d_psi"] * math.cos(math.radians(ecl["eps"]))) % 360.0
 
-    # Konstanta toposentris WGS84 (Meeus Ch. 11)
     phi = math.radians(lat)
     u_ang = math.atan(0.99664719 * math.tan(phi))
     rho_sin = 0.99664719 * math.sin(u_ang) + (elev_m / 6378140.0) * math.sin(phi)
@@ -558,7 +663,6 @@ def _ukur_meeus_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
         h_rad = math.radians(h_deg)
         dec_rad = math.radians(dec_d)
 
-        # Koreksi paralaks toposentris (Meeus Ch. 40)
         d_alpha = math.atan2(
             -rho_cos * sin_pi * math.sin(h_rad),
             math.cos(dec_rad) - rho_cos * sin_pi * math.cos(h_rad),
@@ -569,7 +673,6 @@ def _ukur_meeus_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
             math.cos(dec_rad) - rho_cos * sin_pi * math.cos(h_rad),
         )
 
-        # Koordinat horizon geometris
         sin_h0 = math.sin(phi) * math.sin(dec_prime) + math.cos(phi) * math.cos(dec_prime) * math.cos(h_prime)
         alt_geom = math.degrees(math.asin(max(-1.0, min(1.0, sin_h0))))
         az_rad = math.atan2(
@@ -578,13 +681,11 @@ def _ukur_meeus_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
         )
         az_deg = (math.degrees(az_rad) + 180.0) % 360.0
 
-        # Refraksi Bennett (Meeus Ch. 16)
         alt_app = alt_geom
         if refraksi and alt_geom > -2.0:
             r_arcmin = 1.02 / math.tan(math.radians(alt_geom + 10.3 / (alt_geom + 5.11)))
             alt_app = alt_geom + (r_arcmin / 60.0)
 
-        # Tinggi geosentris untuk ARCV Yallop
         sin_h_geo = math.sin(phi) * math.sin(dec_rad) + math.cos(phi) * math.cos(dec_rad) * math.cos(h_rad)
         alt_geo = math.degrees(math.asin(max(-1.0, min(1.0, sin_h_geo))))
         return alt_app, az_deg, alt_geo
@@ -592,7 +693,6 @@ def _ukur_meeus_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
     alt_s, az_s, alt_s_geo = to_topo_altaz(ra_s, dec_s, ecl["sun_dist_km"])
     alt_m, az_m, alt_m_geo = to_topo_altaz(ra_m, dec_m, ecl["moon_dist_km"])
 
-    # Elongasi Geosentris & Toposentris
     d_lon = math.radians(ecl["moon_lon"] - ecl["sun_lon"])
     lat_m_rad = math.radians(ecl["moon_lat"])
     elong_geo = math.degrees(math.acos(max(-1.0, min(1.0, math.cos(lat_m_rad) * math.cos(d_lon)))))
@@ -629,14 +729,12 @@ def _ukur_meeus_seketika(jd_ut: float, lat: float, lon: float, elev_m: float,
     }
 
 
-def _cari_ijtimak_meeus(jd_ref: float, mode_2001: bool) -> float:
-    """Mencari JD UT ijtimak terdekat menggunakan metode secant pada selisih bujur ekliptika."""
+def _cari_ijtimak_analitik(jd_ref: float, mode_analitik: str) -> float:
     def diff_lon(jd_val):
-        dt_s = _delta_t_sec(jd_val, mode_2001)
-        ecl = _meeus_ecliptic(jd_val + dt_s / 86400.0)
+        dt_s = _delta_t_sec(jd_val, mode_analitik)
+        ecl = _hitung_ekliptika_analitik(jd_val + dt_s / 86400.0, mode_analitik)
         return (ecl["moon_lon"] - ecl["sun_lon"] + 180.0) % 360.0 - 180.0
 
-    # Grid kasar setiap 12 jam dalam ±15 hari
     grid = np.linspace(jd_ref - 15.0, jd_ref + 15.0, 61)
     vals = [diff_lon(g) for g in grid]
     kandidat = []
@@ -655,14 +753,13 @@ def _cari_ijtimak_meeus(jd_ref: float, mode_2001: bool) -> float:
     return min(kandidat, key=lambda x: abs(x - jd_ref))
 
 
-def _cari_terbit_terbenam_meeus(jd_start_ut: float, jd_end_ut: float, lat: float, lon: float,
-                                elev_m: float, refraksi: bool, mode_2001: bool,
-                                benda: str, is_rising: bool, target_alt: float):
-    """Mencari JD UT peristiwa terbit/terbenam Matahari atau Bulan dengan bisection."""
+def _cari_terbit_terbenam_analitik(jd_start_ut: float, jd_end_ut: float, lat: float, lon: float,
+                                  elev_m: float, refraksi: bool, mode_analitik: str,
+                                  benda: str, is_rising: bool, target_alt: float):
     n_step = 48
     grid = np.linspace(jd_start_ut, jd_end_ut, n_step + 1)
     key_alt = "alt_s" if benda == "sun" else "alt_m"
-    alts = [_ukur_meeus_seketika(float(g), lat, lon, elev_m, refraksi, mode_2001)[key_alt] - target_alt for g in grid]
+    alts = [_ukur_analitik_seketika(float(g), lat, lon, elev_m, refraksi, mode_analitik)[key_alt] - target_alt for g in grid]
 
     for i in range(n_step):
         cond = (alts[i] <= 0.0 and alts[i + 1] >= 0.0) if is_rising else (alts[i] >= 0.0 and alts[i + 1] <= 0.0)
@@ -670,7 +767,7 @@ def _cari_terbit_terbenam_meeus(jd_start_ut: float, jd_end_ut: float, lat: float
             a, b = float(grid[i]), float(grid[i + 1])
             for _ in range(22):
                 mid = 0.5 * (a + b)
-                val_mid = _ukur_meeus_seketika(mid, lat, lon, elev_m, refraksi, mode_2001)[key_alt] - target_alt
+                val_mid = _ukur_analitik_seketika(mid, lat, lon, elev_m, refraksi, mode_analitik)[key_alt] - target_alt
                 if (val_mid <= 0.0) if is_rising else (val_mid >= 0.0):
                     a = mid
                 else:
@@ -679,22 +776,20 @@ def _cari_terbit_terbenam_meeus(jd_start_ut: float, jd_end_ut: float, lat: float
     return None
 
 
-def _hisab_lengkap_meeus(mode_2001: bool, label_algo: str, nama: str, lat: float, lon: float,
-                         elev_m: float, tz_jam: float, dt_pilihan: datetime, refraksi: bool) -> dict:
+def _hisab_lengkap_analitik(mode_analitik: str, label_algo: str, nama: str, lat: float, lon: float,
+                            elev_m: float, tz_jam: float, dt_pilihan: datetime, refraksi: bool) -> dict:
     tz = timezone(timedelta(hours=tz_jam))
     dt_lokal_user = dt_pilihan.replace(tzinfo=tz)
     jd_user = _jd_from_utc(dt_lokal_user.astimezone(timezone.utc))
 
-    pos_user = _ukur_meeus_seketika(jd_user, lat, lon, elev_m, refraksi, mode_2001)
-    jd_ijtimak = _cari_ijtimak_meeus(jd_user, mode_2001)
+    pos_user = _ukur_analitik_seketika(jd_user, lat, lon, elev_m, refraksi, mode_analitik)
+    jd_ijtimak = _cari_ijtimak_analitik(jd_user, mode_analitik)
     umur_user = (jd_user - jd_ijtimak) * 24.0
 
-    # Purnama, Perigee & Apogee dalam ±15 hari
     grid_30 = np.linspace(jd_user - 15.0, jd_user + 15.0, 1441)
-    dists_m = []
-    elong_purnama = []
+    dists_m, elong_purnama = [], []
     for g in grid_30:
-        ecl_g = _meeus_ecliptic(float(g) + pos_user["delta_t"] / 86400.0)
+        ecl_g = _hitung_ekliptika_analitik(float(g) + pos_user["delta_t"] / 86400.0, mode_analitik)
         dists_m.append(ecl_g["moon_dist_km"])
         elong_purnama.append(abs(((ecl_g["moon_lon"] - ecl_g["sun_lon"]) % 360.0) - 180.0))
 
@@ -707,21 +802,21 @@ def _hisab_lengkap_meeus(mode_2001: bool, label_algo: str, nama: str, lat: float
     jd_1 = jd_0 + 1.0
 
     dip = hitung_dip_derajat(elev_m)
-    alt_target = -(0.2667 + dip)  # refraksi sudah dihitung di dalam _ukur_meeus_seketika
+    alt_target = -(0.2667 + dip)
 
-    jd_sunrise = _cari_terbit_terbenam_meeus(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_2001, "sun", True, alt_target)
-    jd_ghurub = _cari_terbit_terbenam_meeus(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_2001, "sun", False, alt_target)
-    jd_moonrise = _cari_terbit_terbenam_meeus(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_2001, "moon", True, alt_target)
+    jd_sunrise = _cari_terbit_terbenam_analitik(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_analitik, "sun", True, alt_target)
+    jd_ghurub = _cari_terbit_terbenam_analitik(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_analitik, "sun", False, alt_target)
+    jd_moonrise = _cari_terbit_terbenam_analitik(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_analitik, "moon", True, alt_target)
 
     start_ms = jd_ghurub if jd_ghurub is not None else jd_0
-    jd_moonset = _cari_terbit_terbenam_meeus(start_ms, start_ms + 0.6, lat, lon, elev_m, refraksi, mode_2001, "moon", False, alt_target)
+    jd_moonset = _cari_terbit_terbenam_analitik(start_ms, start_ms + 0.6, lat, lon, elev_m, refraksi, mode_analitik, "moon", False, alt_target)
     if jd_moonset is None:
-        jd_moonset = _cari_terbit_terbenam_meeus(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_2001, "moon", False, alt_target)
+        jd_moonset = _cari_terbit_terbenam_analitik(jd_0, jd_1, lat, lon, elev_m, refraksi, mode_analitik, "moon", False, alt_target)
 
     lag_menit = ((jd_moonset - jd_ghurub) * 1440.0) if (jd_ghurub is not None and jd_moonset is not None) else 0.0
 
     if jd_ghurub is not None:
-        pos_ghurub = _ukur_meeus_seketika(jd_ghurub, lat, lon, elev_m, refraksi, mode_2001)
+        pos_ghurub = _ukur_analitik_seketika(jd_ghurub, lat, lon, elev_m, refraksi, mode_analitik)
         umur_ghurub = (jd_ghurub - jd_ijtimak) * 24.0
         kriteria_ghurub = evaluasi_kriteria(
             alt_topo=pos_ghurub["alt_m"],
@@ -733,14 +828,14 @@ def _hisab_lengkap_meeus(mode_2001: bool, label_algo: str, nama: str, lat: float
         )
 
         jd_scan = np.linspace(jd_ghurub, jd_ghurub + (90.0 / 1440.0), 91)
-        alt_s_list = [_ukur_meeus_seketika(float(g), lat, lon, elev_m, False, mode_2001)["alt_s"] for g in jd_scan]
+        alt_s_list = [_ukur_analitik_seketika(float(g), lat, lon, elev_m, False, mode_analitik)["alt_s"] for g in jd_scan]
         idx_min5 = int(np.argmin(np.abs(np.array(alt_s_list) - (-5.0))))
         jd_min5 = float(jd_scan[idx_min5])
-        pos_min5 = _ukur_meeus_seketika(jd_min5, lat, lon, elev_m, refraksi, mode_2001)
+        pos_min5 = _ukur_analitik_seketika(jd_min5, lat, lon, elev_m, refraksi, mode_analitik)
 
         offset_best_min = (4.0 / 9.0) * lag_menit if lag_menit > 0 else 20.0
         jd_best = jd_ghurub + (offset_best_min / 1440.0)
-        pos_best = _ukur_meeus_seketika(jd_best, lat, lon, elev_m, refraksi, mode_2001)
+        pos_best = _ukur_analitik_seketika(jd_best, lat, lon, elev_m, refraksi, mode_analitik)
     else:
         pos_ghurub, umur_ghurub = pos_user, umur_user
         kriteria_ghurub = evaluasi_kriteria(0, 0, 0, 0, 0, 0)
@@ -784,24 +879,28 @@ def _hisab_lengkap_meeus(mode_2001: bool, label_algo: str, nama: str, lat: float
 
 
 # ==============================================================================
-# ROUTER UNIFIED (ONESTOPCALC DISPATCHER)
+# ROUTER MULTI-ALGORITMA
 # ==============================================================================
 def hisab_lengkap_markaz(nama: str, lat: float, lon: float, elev_m: float, tz_jam: float,
                          dt_pilihan: datetime, refraksi: bool = True,
-                         algoritma: str = "JPL DE421 (Modern IERS ΔT)") -> dict:
+                         algoritma: str = "MoonCalc 6.0 Classic (Meeus + ΔT 2001)") -> dict:
     """Memanggil mesin hisab sesuai algoritma yang dipilih pengguna."""
+    if algoritma.startswith("MoonCalc 6.0"):
+        return _hisab_lengkap_analitik("mooncalc_2001", algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
+    if algoritma.startswith("JPL DE430"):
+        return _hisab_lengkap_skyfield("de430", algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
     if algoritma.startswith("JPL DE440s"):
         return _hisab_lengkap_skyfield("de440s", algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
-    if algoritma.startswith("MoonCalc 6.0"):
-        return _hisab_lengkap_meeus(True, algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
-    if algoritma.startswith("Jean Meeus Modern"):
-        return _hisab_lengkap_meeus(False, algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
+    if algoritma.startswith("Ephemeris / Meeus"):
+        return _hisab_lengkap_analitik("meeus_modern", algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
+    if algoritma.startswith("Klasik Newcomb"):
+        return _hisab_lengkap_analitik("newcomb_brown", algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
     return _hisab_lengkap_skyfield("de421", algoritma, nama, lat, lon, elev_m, tz_jam, dt_pilihan, refraksi)
 
 
 def hisab_ghurub(nama: str, lat: float, lon: float, elev_m: float, tz_jam: float,
                  tahun: int, bulan: int, tanggal: int, refraksi: bool = True,
-                 algoritma: str = "JPL DE421 (Modern IERS ΔT)") -> dict:
+                 algoritma: str = "MoonCalc 6.0 Classic (Meeus + ΔT 2001)") -> dict:
     """Ringkasan baris tunggal saat Ghurub untuk pemindaian massal Indonesia."""
     dt_ref = datetime(tahun, bulan, tanggal, 18, 0, 0)
     res = hisab_lengkap_markaz(nama, lat, lon, elev_m, tz_jam, dt_ref, refraksi, algoritma)
@@ -835,7 +934,7 @@ def hisab_ghurub(nama: str, lat: float, lon: float, elev_m: float, tz_jam: float
 
 def komparasi_semua_algoritma(nama: str, lat: float, lon: float, elev_m: float, tz_jam: float,
                                tahun: int, bulan: int, tanggal: int, refraksi: bool = True) -> list:
-    """Menjalankan seluruh algoritma berdampingan pada 1 markaz & tanggal untuk analisis perbedaan."""
+    """Menjalankan seluruh 6 algoritma berdampingan pada 1 markaz & tanggal untuk analisis perbedaan."""
     dt_ref = datetime(tahun, bulan, tanggal, 18, 0, 0)
     hasil = []
     ref_alt = None
@@ -872,9 +971,8 @@ def komparasi_semua_algoritma(nama: str, lat: float, lon: float, elev_m: float, 
 
 
 def susun_baris_rekap_kemenag(nama_bulan: str, tgl_29: datetime, daftar_markaz: list,
-                              refraksi: bool = True, algoritma: str = "JPL DE421 (Modern IERS ΔT)") -> dict:
+                              refraksi: bool = True, algoritma: str = "MoonCalc 6.0 Classic (Meeus + ΔT 2001)") -> dict:
     """Menyusun 1 baris rekap persis sesuai kolom Google Sheet Sinkronisasi Kemenag."""
-    tz_wib = timezone(timedelta(hours=7.0))
     hasil_kota = [
         hisab_ghurub(nama, lat, lon, elev, tz_lokal, tgl_29.year, tgl_29.month, tgl_29.day, refraksi, algoritma)
         for nama, lat, lon, elev, tz_lokal in daftar_markaz
@@ -884,7 +982,6 @@ def susun_baris_rekap_kemenag(nama_bulan: str, tgl_29: datetime, daftar_markaz: 
     tertinggi = max(hasil_kota, key=lambda x: x["Tinggi_Deg"])
     ada_imkan = any(x["Neo_MABIMS"] == "IMKAN RUKYAT" for x in hasil_kota)
 
-    # Konversi waktu ijtimak dari hasil markaz pertama (WIB)
     ijtimak_str = hasil_kota[0]["Waktu_Ijtimak"]
     dt_ijtimak_wib = datetime.strptime(ijtimak_str, "%Y-%m-%d %H:%M:%S")
     dt_awal_bulan = tgl_29 + timedelta(days=1 if ada_imkan else 2)

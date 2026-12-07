@@ -1,5 +1,5 @@
 import io
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import streamlit as st
 import pandas as pd
 from engine import (
@@ -70,26 +70,62 @@ MARKAZ_INDONESIA = [
     ("Merauke (Titik Timur)", -8.4932, 140.4018, 10, 9.0),
 ]
 
+# Titik pesisir ekstrem Indonesia pada elevasi standar 0 mdpl untuk Rekap Sinkronisasi Kemenag
+MARKAZ_PESISIR_KEMENAG = [
+    ("Merauke", -8.4900, 140.4000, 0, 9.0),
+    ("Jayapura", -2.5333, 140.7167, 0, 9.0),
+    ("Pulau Miangas", 5.5667, 126.5833, 0, 8.0),
+    ("Melonguane", 4.0000, 126.6833, 0, 8.0),
+    ("Tahuna", 3.6167, 125.5000, 0, 8.0),
+    ("Pulau Rote", -10.7333, 123.1167, 0, 8.0),
+    ("Kupang", -10.1718, 123.6075, 0, 8.0),
+    ("Pelabuhan Ratu", -6.9870, 106.5480, 0, 7.0),
+    ("Ujung Genteng", -7.3750, 106.4050, 0, 7.0),
+    ("Parigi Pangandaran", -7.6900, 108.4950, 0, 7.0),
+    ("Padang", -0.9471, 100.4172, 0, 7.0),
+    ("Tua Pejat", -2.0333, 99.5833, 0, 7.0),
+    ("Sinabang", 2.4833, 96.3833, 0, 7.0),
+    ("Lhoknga", 5.4750, 95.2420, 0, 7.0),
+    ("Sabang (Titik Barat)", 5.9050, 95.2170, 0, 7.0),
+]
+
 PAKET_1448H = [
     ("Ramadan 1448 H", datetime(2027, 2, 7)),
     ("Syawal 1448 H", datetime(2027, 3, 8)),
     ("Zulhijah 1448 H", datetime(2027, 5, 6)),
 ]
 
-PAKET_2028M = [
-    ("Ramadan 1449 H", datetime(2028, 1, 27)),
-    ("Syawal 1449 H", datetime(2028, 2, 25)),
-    ("Zulkaidah 1449 H", datetime(2028, 3, 26)),
-    ("Zulhijah 1449 H", datetime(2028, 4, 24)),
-    ("Muharam 1450 H", datetime(2028, 5, 24)),
-    ("Safar 1450 H", datetime(2028, 6, 22)),
-    ("Rabiulawal 1450 H", datetime(2028, 7, 22)),
-    ("Rabiulakhir 1450 H", datetime(2028, 8, 20)),
-    ("Jumadilawal 1450 H", datetime(2028, 9, 19)),
-    ("Jumadilakhir 1450 H", datetime(2028, 10, 18)),
-    ("Rajab 1450 H", datetime(2028, 11, 17)),
-    ("Syakban 1450 H", datetime(2028, 12, 16)),
+# Seed berantai: 1 Syakban 1449 H = Rabu, 29 Desember 2027
+SEED_AWAL_SYAKBAN_1449H = datetime(2027, 12, 29)
+DAFTAR_BULAN_2028M = [
+    "Ramadan 1449 H",
+    "Syawal 1449 H",
+    "Zulkaidah 1449 H",
+    "Zulhijah 1449 H",
+    "Muharam 1450 H",
+    "Safar 1450 H",
+    "Rabiulawal 1450 H",
+    "Rabiulakhir 1450 H",
+    "Jumadilawal 1450 H",
+    "Jumadilakhir 1450 H",
+    "Rajab 1450 H",
+    "Syakban 1450 H",
 ]
+
+BULAN_ID_MAP = {
+    "januari": 1, "februari": 2, "maret": 3, "april": 4,
+    "mei": 5, "juni": 6, "juli": 7, "agustus": 8,
+    "september": 9, "oktober": 10, "november": 11, "desember": 12,
+}
+
+
+def parse_tanggal_id(teks_tgl: str) -> datetime:
+    bagian = teks_tgl.strip().split()
+    hari = int(bagian[0])
+    bulan = BULAN_ID_MAP[bagian[1].lower()]
+    tahun = int(bagian[2])
+    return datetime(tahun, bulan, hari)
+
 
 with st.sidebar:
     st.header("Pengaturan Mesin Hisab")
@@ -285,7 +321,9 @@ elif mode == "2. Pemindaian Massal Indonesia":
 # ==============================================================================
 elif mode == "3. Rekap Format Sinkronisasi Kemenag":
     st.subheader("Rekap Format Google Sheet Sinkronisasi Kemenag")
-    st.caption(f"Algoritma Aktif: **{algoritma_aktif}** — Kolom °, ′, ″ dipisah per sel siap salin ke Google Sheet.")
+    st.caption(
+        f"Algoritma Aktif: **{algoritma_aktif}** — Titik pesisir standar 0 mdpl & penentuan Tanggal 29 berantai."
+    )
 
     paket = st.radio(
         "Pilih Paket Tab Sheet Kemenag:",
@@ -297,23 +335,37 @@ elif mode == "3. Rekap Format Sinkronisasi Kemenag":
     )
 
     if st.button("Susun Rekap Format Kemenag", type="primary"):
-        if paket.startswith("Tab 1"):
-            daftar_target = PAKET_1448H
-            nama_file = "Rekap_Kemenag_1448H.xlsx"
-        elif paket.startswith("Tab 2"):
-            daftar_target = PAKET_2028M
-            nama_file = "Rekap_Kemenag_2028M.xlsx"
-        else:
-            daftar_target = [(f"Bulan Target ({tgl})", datetime(tgl.year, tgl.month, tgl.day))]
-            nama_file = f"Rekap_Kemenag_{tgl}.xlsx"
-
         hasil_rekap = []
-        progress = st.progress(0)
-        for idx, (nama_bln, dt_29) in enumerate(daftar_target):
-            hasil_rekap.append(
-                susun_baris_rekap_kemenag(nama_bln, dt_29, MARKAZ_INDONESIA, refraksi, algoritma_aktif)
-            )
-            progress.progress((idx + 1) / len(daftar_target))
+
+        if paket.startswith("Tab 2"):
+            nama_file = "Rekap_Kemenag_2028M.xlsx"
+            progress = st.progress(0)
+            prev_awal_bulan = SEED_AWAL_SYAKBAN_1449H
+
+            for idx, nama_bln in enumerate(DAFTAR_BULAN_2028M):
+                dt_29 = prev_awal_bulan + timedelta(days=28)
+                baris = susun_baris_rekap_kemenag(
+                    nama_bln, dt_29, MARKAZ_PESISIR_KEMENAG, refraksi, algoritma_aktif
+                )
+                hasil_rekap.append(baris)
+                prev_awal_bulan = parse_tanggal_id(baris["AWAL_BULAN_TANGGAL"])
+                progress.progress((idx + 1) / len(DAFTAR_BULAN_2028M))
+        else:
+            if paket.startswith("Tab 1"):
+                daftar_target = PAKET_1448H
+                nama_file = "Rekap_Kemenag_1448H.xlsx"
+            else:
+                daftar_target = [(f"Bulan Target ({tgl})", datetime(tgl.year, tgl.month, tgl.day))]
+                nama_file = f"Rekap_Kemenag_{tgl}.xlsx"
+
+            progress = st.progress(0)
+            for idx, (nama_bln, dt_29) in enumerate(daftar_target):
+                hasil_rekap.append(
+                    susun_baris_rekap_kemenag(
+                        nama_bln, dt_29, MARKAZ_PESISIR_KEMENAG, refraksi, algoritma_aktif
+                    )
+                )
+                progress.progress((idx + 1) / len(daftar_target))
 
         df_kemenag = pd.DataFrame(hasil_rekap)
         st.dataframe(df_kemenag, use_container_width=True, hide_index=True)

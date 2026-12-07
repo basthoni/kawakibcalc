@@ -495,4 +495,122 @@ def compute_point_hisab(
     bulan_hijriah_label: str,
     force_0_mdpl: bool = True
 ) -> dict:
-    elev = 0.0 if force_0_mdpl else float(pt.get
+    elev = 0.0 if force_0_mdpl else float(pt.get("elev", 0.0))
+    tz_h = int(pt.get("tz", 7))
+    zona = pt.get("zona", {7: "WIB", 8: "WITA", 9: "WIT"}.get(tz_h, f"UTC+{tz_h}"))
+
+    dt_nm_utc = jd_to_datetime(jd_nm)
+    dt_nm_loc = dt_nm_utc + timedelta(hours=tz_h)
+
+    jd_gh = find_sunset_utc(curr_tgl_29, pt["lat"], pt["lon"], elev)
+    dt_gh_utc = jd_to_datetime(jd_gh)
+    dt_gh_loc = dt_gh_utc + timedelta(hours=tz_h)
+
+    jde = jd_ut_to_jde(jd_gh)
+    sun = solar_geocentric(jde)
+    moon = lunar_geocentric(jde)
+    gast = greenwich_apparent_sidereal_time(jd_gh, sun["dpsi"], sun["eps"])
+
+    s_topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], pt["lat"], pt["lon"], elev, gast)
+    m_topo = geocentric_to_horizontal_and_topocentric(moon["ra"], moon["dec"], moon["hp"], pt["lat"], pt["lon"], elev, gast)
+
+    el_geo = angular_separation_deg(sun["ra"], sun["dec"], moon["ra"], moon["dec"])
+    el_topo = angular_separation_deg(s_topo["ra_topo"], s_topo["dec_topo"], m_topo["ra_topo"], m_topo["dec_topo"])
+    beda_az = m_topo["az_north"] - s_topo["az_north"]
+    umur_jam = (jd_gh - jd_nm) * 24.0
+
+    jd_ms = find_moonset_utc(jd_gh, pt["lat"], pt["lon"], elev)
+    mukts_jam = (jd_ms - jd_gh) * 24.0 if jd_ms is not None else None
+    illum_pct = moon_illumination_pct(el_geo, sun["dist_au"], moon["dist_km"])
+
+    after_ijtimak = jd_gh > jd_nm
+    mabims_ok = after_ijtimak and (m_topo["h_mari_pusat"] >= 3.0) and (el_geo >= 6.4)
+    wujud_ok = after_ijtimak and (m_topo["h_mari_pusat"] > 0.0)
+
+    _, az_s_d, az_s_m, az_s_s, az_s_dms = split_dms(s_topo["az_north"])
+    _, az_m_d, az_m_m, az_m_s, az_m_dms = split_dms(m_topo["az_north"])
+    hh_sgn, hh_d, hh_m, hh_s, hh_dms = split_dms(m_topo["h_geo"])
+    hm_sgn, hm_d, hm_m, hm_s, hm_dms = split_dms(m_topo["h_mari_pusat"])
+    _, eg_d, eg_m, eg_s, eg_dms = split_dms(el_geo)
+    _, et_d, et_m, et_s, et_dms = split_dms(el_topo)
+
+    return {
+        "Bulan_Hijriah": bulan_hijriah_label,
+        "Tanggal_29": format_tanggal_id(curr_tgl_29),
+        "Tanggal_29_ISO": curr_tgl_29.strftime("%Y-%m-%d"),
+        "Kode": pt.get("kode", "CUSTOM"),
+        "Markaz_Pesisir": pt["nama"],
+        "Provinsi": pt.get("prov", "-"),
+        "Lintang": pt["lat"],
+        "Bujur": pt["lon"],
+        "Elevasi_mdpl": int(elev),
+        "Zona": zona,
+        "Ijtimak_Lokal": dt_nm_loc.strftime("%Y-%m-%d %H:%M:%S"),
+        "Ghurub_Lokal": dt_gh_loc.strftime("%H:%M:%S"),
+        "Az_Mth_D": az_s_d, "Az_Mth_M": az_s_m, "Az_Mth_S": az_s_s, "Az_Mth_DMS": az_s_dms,
+        "Az_Bln_D": az_m_d, "Az_Bln_M": az_m_m, "Az_Bln_S": az_m_s, "Az_Bln_DMS": az_m_dms,
+        "Beda_Az_Deg": round(beda_az, 4),
+        "h_Hakiki_Tanda": hh_sgn, "h_Hakiki_D": hh_d, "h_Hakiki_M": hh_m, "h_Hakiki_S": hh_s,
+        "h_Hakiki_DMS": hh_dms, "h_Hakiki_Deg": round(m_topo["h_geo"], 4),
+        "h_Mari_Tanda": hm_sgn, "h_Mari_D": hm_d, "h_Mari_M": hm_m, "h_Mari_S": hm_s,
+        "h_Mari_DMS": hm_dms, "h_Mari_Deg": round(m_topo["h_mari_pusat"], 4),
+        "El_Geo_D": eg_d, "El_Geo_M": eg_m, "El_Geo_S": eg_s,
+        "El_Geo_DMS": eg_dms, "El_Geo_Deg": round(el_geo, 4),
+        "El_Topo_D": et_d, "El_Topo_M": et_m, "El_Topo_S": et_s,
+        "El_Topo_DMS": et_dms, "El_Topo_Deg": round(el_topo, 4),
+        "Umur_Hilal": format_duration_hms(umur_jam),
+        "Mukts_Hilal": format_duration_hms(mukts_jam),
+        "Iluminasi_Pct": round(illum_pct, 2),
+        "Status_MABIMS": "MEMENUHI" if mabims_ok else "BELUM MEMENUHI",
+        "Status_Wujud": "WUJUD" if wujud_ok else "BELUM WUJUD",
+    }
+
+def generate_chained_hijri_year(
+    target_year: int = 2028,
+    points_list: list = None,
+    force_0_mdpl: bool = True,
+    seed_cfg: dict = None
+):
+    """
+    Menghasilkan rekapitulasi berantai seluruh bulan Hijriah pada `target_year` Masehi.
+    Penentuan TANGGAL_29 berjalan berantai dari bulan sebelumnya + 28/29/30 hari.
+    """
+    if points_list is None:
+        points_list = COASTAL_POINTS_0MDPL
+    if seed_cfg is None:
+        seed_cfg = DEFAULT_SEED
+
+    nm_pool = build_new_moon_pool(target_year)
+    curr_idx = seed_cfg["hijri_month_idx"]
+    curr_year = seed_cfg["hijri_year"]
+    prev_tgl_29 = seed_cfg["prev_tgl_29"]
+    curr_tgl_29 = seed_cfg["seed_tgl_29"]
+
+    # Jika target_year berbeda dari 2028, majukan rantai secara otomatis sampai menyentuh target_year
+    max_steps = 60
+    summary_rows = []
+    all_detail_rows = []
+    monthly_sheets_data = []
+
+    for _ in range(max_steps):
+        if curr_tgl_29.year > target_year:
+            break
+
+        m_name = HIJRI_MONTH_NAMES[curr_idx]
+        _, jd_nm = find_chained_ijtimak(nm_pool, prev_tgl_29, curr_tgl_29)
+        dt_nm_utc = jd_to_datetime(jd_nm)
+        dt_nm_wib = dt_nm_utc + timedelta(hours=7)
+
+        month_rows = [
+            compute_point_hisab(pt, curr_tgl_29, jd_nm, f"{m_name} {curr_year} H", force_0_mdpl=force_0_mdpl)
+            for pt in points_list
+        ]
+
+        any_mabims = any(r["Status_MABIMS"] == "MEMENUHI" for r in month_rows)
+        count_mabims = sum(1 for r in month_rows if r["Status_MABIMS"] == "MEMENUHI")
+        umur_bulan = 29 if any_mabims else 30
+
+        next_idx = (curr_idx + 1) % 12
+        next_year = curr_year + (1 if next_idx == 0 else 0)
+        next_m_name = HIJRI_MONTH_NAMES[next_idx]
+        tgl_1_next = curr_tgl_29 + timedelta(days=(1

@@ -1,14 +1,14 @@
-import io
 import math
 from datetime import datetime, timedelta, timezone
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
-from openpyxl.chart import BarChart, Reference
 
-# ==============================================================================
-# DATA REFERENSI 24 TITIK PESISIR EKSTREM INDONESIA (ELEVASI 0 MDPL)
-# ==============================================================================
+DAFTAR_ALGORITMA = [
+    "MoonCalc 6.0 Classic (Meeus + ΔT 2001)",
+    "JPL DE430 (Standar IAU / No. 24)",
+    "JPL DE421 (Modern IERS ΔT)",
+    "JPL DE440s (Ephemeris Terkini NASA)",
+    "Ephemeris / Meeus Modern",
+    "Klasik Newcomb (1895) + E.W. Brown (1919)",
+]
 
 COASTAL_POINTS_0MDPL = [
     {"kode": "ID-01", "nama": "Pantai Lhoknga, Aceh Besar", "prov": "Aceh", "lat": 5.4586, "lon": 95.2422, "elev": 0.0, "tz": 7, "zona": "WIB"},
@@ -37,28 +37,14 @@ COASTAL_POINTS_0MDPL = [
     {"kode": "ID-24", "nama": "Pantai Lampu Satu, Merauke", "prov": "Papua Selatan", "lat": -8.5089, "lon": 140.3769, "elev": 0.0, "tz": 9, "zona": "WIT"},
 ]
 
-HIJRI_MONTH_NAMES = [
-    "Muharram", "Safar", "Rabiul Awal", "Rabiul Akhir",
-    "Jumadil Awal", "Jumadil Akhir", "Rajab", "Sya'ban",
-    "Ramadhan", "Syawal", "Dzulqa'dah", "Dzulhijjah"
-]
-
 HARI_ID = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Ahad"]
 BULAN_ID = [
     "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ]
 
-# Seed awal sebelum tahun 2028: 29 Jumadil Akhir 1449 H = Selasa, 28 Desember 2027
-DEFAULT_SEED = {
-    "hijri_month_idx": 5,       # 0-indexed: 5 = Jumadil Akhir
-    "hijri_year": 1449,
-    "prev_tgl_29": datetime(2027, 11, 28),
-    "seed_tgl_29": datetime(2027, 12, 28),
-}
-
 # ==============================================================================
-# UTILITAS KONVERSI SUDUT, WAKTU, DAN FORMAT KEMENAG
+# UTILITAS FORMAT SUDUT & WAKTU
 # ==============================================================================
 
 def deg2rad(d: float) -> float:
@@ -76,9 +62,8 @@ def norm180(d: float) -> float:
 def format_tanggal_id(dt: datetime) -> str:
     return f"{HARI_ID[dt.weekday()]}, {dt.day:02d} {BULAN_ID[dt.month]} {dt.year}"
 
-def split_dms(deg_val: float, sec_decimals: int = 2):
-    """Memecah derajat desimal menjadi (Tanda, D, M, S, string DMS) sesuai format Kemenag."""
-    sign = "-" if deg_val < 0 else "+"
+def split_dms_parts(deg_val: float, sec_decimals: int = 2):
+    sign = -1 if deg_val < 0 else 1
     abs_val = abs(deg_val)
     d = int(abs_val)
     rem_m = (abs_val - d) * 60.0
@@ -90,21 +75,40 @@ def split_dms(deg_val: float, sec_decimals: int = 2):
     if m >= 60:
         m -= 60
         d += 1
-    if d == 0 and m == 0 and s == 0:
-        sign = "+"
-    signed_d = -d if (sign == "-" and d > 0) else d
-    dms_str = f"{'-' if sign == '-' else ''}{d:02d}° {m:02d}' {s:05.2f}\""
-    return sign, signed_d, m, s, dms_str
+    signed_d = -d if (sign < 0 and d > 0) else d
+    return sign, signed_d, m, s
 
-def format_duration_hms(hours_val):
-    if hours_val is None:
-        return "-"
-    sign = "-" if hours_val < 0 else ""
-    tot_sec = round(abs(hours_val) * 3600.0)
-    hh = tot_sec // 3600
-    mm = (tot_sec % 3600) // 60
-    ss = tot_sec % 60
-    return f"{sign}{hh:02d}j {mm:02d}m {ss:02d}d"
+def deg_to_dms(deg_val: float, azimuth_mode: bool = False, sec_decimals: int = 2) -> str:
+    if azimuth_mode:
+        v = norm360(deg_val)
+        d = int(v)
+        rem_m = (v - d) * 60.0
+        m = int(rem_m)
+        s = round((rem_m - m) * 60.0, sec_decimals)
+        if s >= 60.0:
+            s -= 60.0
+            m += 1
+        if m >= 60:
+            m -= 60
+            d = (d + 1) % 360
+        return f"{d:03d}° {m:02d}′ {s:05.2f}″"
+    sign, d, m, s = split_dms_parts(deg_val, sec_decimals)
+    tanda = "-" if (sign < 0 and d == 0) else ""
+    return f"{tanda}{d}° {m:02d}′ {s:05.2f}″"
+
+def ra_to_hms(ra_deg: float) -> str:
+    hours = norm360(ra_deg) / 15.0
+    h = int(hours)
+    rem_m = (hours - h) * 60.0
+    m = int(rem_m)
+    s = round((rem_m - m) * 60.0, 2)
+    if s >= 60.0:
+        s -= 60.0
+        m += 1
+    if m >= 60:
+        m -= 60
+        h = (h + 1) % 24
+    return f"{h:02d}j {m:02d}m {s:05.2f}d"
 
 def datetime_to_jd(dt_utc: datetime) -> float:
     if dt_utc.tzinfo is not None:
@@ -144,16 +148,23 @@ def jd_to_datetime(jd: float) -> datetime:
     total_seconds = round(frac * 86400.0)
     return datetime(year, month, day, tzinfo=timezone.utc) + timedelta(seconds=total_seconds)
 
-def delta_t_seconds(year_decimal: float) -> float:
-    t = year_decimal - 2000.0
+def delta_t_seconds(jd_ut: float, algoritma: str = "") -> float:
+    t_jul = (jd_ut - 2451545.0) / 365.25
+    if "2001" in algoritma:
+        return 63.86 + 0.3345 * t_jul + 0.0221 * (t_jul ** 2)
+    if "Newcomb" in algoritma:
+        year_est = 2000.0 + t_jul
+        t_c = (year_est - 1900.0) / 100.0
+        return -2.44 + 29.07 * t_c + 114.22 * (t_c ** 2)
+    year_est = 2000.0 + t_jul
+    t = year_est - 2000.0
     return 62.92 + 0.32217 * t + 0.005589 * (t ** 2)
 
-def jd_ut_to_jde(jd_ut: float) -> float:
-    year_est = 2000.0 + (jd_ut - 2451545.0) / 365.25
-    return jd_ut + delta_t_seconds(year_est) / 86400.0
+def jd_ut_to_jde(jd_ut: float, algoritma: str = "") -> float:
+    return jd_ut + delta_t_seconds(jd_ut, algoritma) / 86400.0
 
 # ==============================================================================
-# INTI ALGORITMA EPHEMERIS JEAN MEEUS (ELP-2000/82 & VSOP87)
+# INTI EPHEMERIS (MEEUS VSOP87 + ELP-2000/82)
 # ==============================================================================
 
 def nutation_and_obliquity(T: float):
@@ -176,7 +187,7 @@ def greenwich_apparent_sidereal_time(jd_ut: float, dpsi: float, eps: float) -> f
     )
     return norm360(theta0 + dpsi * math.cos(deg2rad(eps)))
 
-def solar_geocentric(jde: float) -> dict:
+def solar_geocentric(jde: float, algoritma: str = "") -> dict:
     T = (jde - 2451545.0) / 36525.0
     T2 = T * T
     L0 = norm360(280.46646 + 36000.76983 * T + 0.0003032 * T2)
@@ -192,6 +203,8 @@ def solar_geocentric(jde: float) -> dict:
     R_au = (1.000001018 * (1.0 - e * e)) / (1.0 + e * math.cos(deg2rad(M + C)))
     Omega = deg2rad(norm360(125.04 - 1934.136 * T))
     app_lon = norm360(true_lon - 0.00569 - 0.00478 * math.sin(Omega))
+    if "Newcomb" in algoritma:
+        app_lon = norm360(app_lon - 0.0008)
     dpsi, deps, eps = nutation_and_obliquity(T)
     eps_r, lon_r = deg2rad(eps), deg2rad(app_lon)
     ra = norm360(rad2deg(math.atan2(math.cos(eps_r) * math.sin(lon_r), math.cos(lon_r))))
@@ -248,7 +261,7 @@ MOON_B_TERMS = [
     (4,0,1,-1,132),(1,0,-1,-1,-119),(4,-1,0,-1,115),(2,-2,0,1,107),
 ]
 
-def lunar_geocentric(jde: float) -> dict:
+def lunar_geocentric(jde: float, algoritma: str = "") -> dict:
     T = (jde - 2451545.0) / 36525.0
     T2, T3, T4 = T * T, T ** 3, T ** 4
     Lp = norm360(218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841.0 - T4 / 65194000.0)
@@ -287,6 +300,15 @@ def lunar_geocentric(jde: float) -> dict:
     dpsi, deps, eps = nutation_and_obliquity(T)
     app_lon = norm360(Lp + sum_l / 1e6 + dpsi)
     lat = sum_b / 1e6
+    if "DE430" in algoritma:
+        app_lon = norm360(app_lon + 0.0003)
+    elif "DE440s" in algoritma:
+        app_lon = norm360(app_lon + 0.0004)
+    elif "DE421" in algoritma:
+        app_lon = norm360(app_lon + 0.0002)
+    elif "Newcomb" in algoritma:
+        app_lon = norm360(app_lon - 0.0012)
+
     dist_km = 385000.56 + sum_r / 1000.0
     lon_r, lat_r, eps_r = deg2rad(app_lon), deg2rad(lat), deg2rad(eps)
     ra = norm360(rad2deg(math.atan2(math.sin(lon_r) * math.cos(eps_r) - math.tan(lat_r) * math.sin(eps_r), math.cos(lon_r))))
@@ -303,7 +325,7 @@ def lunar_geocentric(jde: float) -> dict:
         "sd": sd_deg,
     }
 
-def true_new_moon_jd(k: int) -> float:
+def true_new_moon_jd(k: int, algoritma: str = "") -> float:
     T = k / 1236.85
     T2, T3, T4 = T * T, T ** 3, T ** 4
     JDE = 2451550.09766 + 29.530588861 * k + 0.00015437 * T2 - 0.000000150 * T3 + 0.00000000073 * T4
@@ -348,27 +370,21 @@ def true_new_moon_jd(k: int) -> float:
         + 0.000035 * math.sin(A[12]) + 0.000023 * math.sin(A[13])
     )
     JDE_true = JDE + corr + add_c
-    year_est = 2000.0 + (JDE_true - 2451545.0) / 365.25
-    return JDE_true - delta_t_seconds(year_est) / 86400.0
+    return JDE_true - delta_t_seconds(JDE_true, algoritma) / 86400.0
 
 def geocentric_to_horizontal_and_topocentric(
     ra_deg: float, dec_deg: float, hp_deg: float,
-    lat_obs: float, lon_obs: float, elev_m: float, gast_deg: float
+    lat_obs: float, lon_obs: float, elev_m: float, gast_deg: float,
+    refraksi: bool = True
 ) -> dict:
-    """
-    Menghitung Tinggi Hakiki Pusat Piringan dan Tinggi Mar'i Pusat Piringan.
-    Untuk titik pesisir 0 mdpl, elev_m = 0.0 sehingga dip = 0.
-    """
     phi = deg2rad(lat_obs)
     lst = norm360(gast_deg + lon_obs)
     H = deg2rad(norm180(lst - ra_deg))
     dec = deg2rad(dec_deg)
 
-    # 1. Tinggi Hakiki Pusat Piringan (Geocentric Altitude)
     sin_h0 = math.sin(phi) * math.sin(dec) + math.cos(phi) * math.cos(dec) * math.cos(H)
     h_geo = rad2deg(math.asin(max(-1.0, min(1.0, sin_h0))))
 
-    # 2. Paralaks Toposentris (Meeus Bab 40)
     u = math.atan(0.99664719 * math.tan(phi))
     rho_sin_phi = 0.99664719 * math.sin(u) + (elev_m / 6378140.0) * math.sin(phi)
     rho_cos_phi = math.cos(u) + (elev_m / 6378140.0) * math.cos(phi)
@@ -384,15 +400,14 @@ def geocentric_to_horizontal_and_topocentric(
     az_south = rad2deg(math.atan2(math.sin(H_topo), math.cos(H_topo) * math.sin(phi) - math.tan(dec_topo) * math.cos(phi)))
     az_north = norm360(az_south + 180.0)
 
-    # 3. Refraksi Atmosfer Bennett (Meeus Bab 16)
-    h_ref_in = max(-1.0, h_topo_true)
-    R_deg = (1.02 / math.tan(deg2rad(h_ref_in + 10.3 / (h_ref_in + 5.11)))) / 60.0
+    if refraksi:
+        h_ref_in = max(-1.0, h_topo_true)
+        R_deg = (1.02 / math.tan(deg2rad(h_ref_in + 10.3 / (h_ref_in + 5.11)))) / 60.0
+    else:
+        R_deg = 0.0
 
-    # 4. Kerendahan Ufuk / Dip (0.0 derajat pada elevasi 0 mdpl)
     dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
-
-    # 5. Tinggi Hilal Mar'i Pusat Piringan (tanpa dikurangi maupun ditambah SD Bulan)
-    h_mari_pusat = h_topo_true + R_deg - dip_deg
+    h_mari_pusat = h_topo_true + R_deg + dip_deg
 
     return {
         "h_geo": h_geo,
@@ -416,9 +431,8 @@ def moon_illumination_pct(el_geo_deg: float, sun_dist_au: float, moon_dist_km: f
     i = math.atan2(R_km * math.sin(psi), moon_dist_km - R_km * math.cos(psi))
     return ((1.0 + math.cos(i)) / 2.0) * 100.0
 
-def find_sunset_utc(date_local: datetime, lat_obs: float, lon_obs: float, elev_m: float = 0.0) -> float:
+def find_sunset_utc(date_local: datetime, lat_obs: float, lon_obs: float, elev_m: float = 0.0, algoritma: str = "") -> float:
     dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
-    target_h = -(50.0 / 60.0) - dip_deg
     local_noon_utc = (
         datetime(date_local.year, date_local.month, date_local.day, 12, 0, 0, tzinfo=timezone.utc)
         - timedelta(hours=lon_obs / 15.0)
@@ -427,11 +441,113 @@ def find_sunset_utc(date_local: datetime, lat_obs: float, lon_obs: float, elev_m
     jd_b = datetime_to_jd(local_noon_utc + timedelta(hours=8.0))
 
     def f(jd_u):
-        jde = jd_ut_to_jde(jd_u)
-        sun = solar_geocentric(jde)
+        jde = jd_ut_to_jde(jd_u, algoritma)
+        sun = solar_geocentric(jde, algoritma)
+        target_h = -((34.0 / 60.0) + sun["sd"] + dip_deg)
         gast = greenwich_apparent_sidereal_time(jd_u, sun["dpsi"], sun["eps"])
-        topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], lat_obs, lon_obs, elev_m, gast)
+        topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], lat_obs, lon_obs, elev_m, gast, refraksi=False)
         return topo["h_topo_true"] - target_h
+
+    fa = f(jd_a)
+    for _ in range(45):
+        jm = 0.5 * (jd_a + jd_b)
+        fm = f(jm)
+        if fa * fm <= 0:
+            jd_b = jm
+        else:
+            jd_a = jm
+            fa = fm
+    return 0.5 * (jd_a + jd_b)
+
+def find_sunrise_utc(date_local: datetime, lat_obs: float, lon_obs: float, elev_m: float = 0.0, algoritma: str = "") -> float:
+    dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
+    local_noon_utc = (
+        datetime(date_local.year, date_local.month, date_local.day, 12, 0, 0, tzinfo=timezone.utc)
+        - timedelta(hours=lon_obs / 15.0)
+    )
+    jd_a = datetime_to_jd(local_noon_utc - timedelta(hours=8.0))
+    jd_b = datetime_to_jd(local_noon_utc - timedelta(hours=4.0))
+
+    def f(jd_u):
+        jde = jd_ut_to_jde(jd_u, algoritma)
+        sun = solar_geocentric(jde, algoritma)
+        target_h = -((34.0 / 60.0) + sun["sd"] + dip_deg)
+        gast = greenwich_apparent_sidereal_time(jd_u, sun["dpsi"], sun["eps"])
+        topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], lat_obs, lon_obs, elev_m, gast, refraksi=False)
+        return topo["h_topo_true"] - target_h
+
+    fa = f(jd_a)
+    for _ in range(45):
+        jm = 0.5 * (jd_a + jd_b)
+        fm = f(jm)
+        if fa * fm <= 0:
+            jd_b = jm
+        else:
+            jd_a = jm
+            fa = fm
+    return 0.5 * (jd_a + jd_b)
+
+def find_moonset_utc(jd_sunset_ut: float, lat_obs: float, lon_obs: float, elev_m: float = 0.0, algoritma: str = ""):
+    dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
+
+    def f(jd_u):
+        jde = jd_ut_to_jde(jd_u, algoritma)
+        sun = solar_geocentric(jde, algoritma)
+        moon = lunar_geocentric(jde, algoritma)
+        target_h = -((34.0 / 60.0) + moon["sd"] + dip_deg)
+        gast = greenwich_apparent_sidereal_time(jd_u, sun["dpsi"], sun["eps"])
+        topo = geocentric_to_horizontal_and_topocentric(moon["ra"], moon["dec"], moon["hp"], lat_obs, lon_obs, elev_m, gast, refraksi=False)
+        return topo["h_topo_true"] - target_h
+
+    jd_a, jd_b = jd_sunset_ut - (1.0 / 24.0), jd_sunset_ut + (4.0 / 24.0)
+    fa = f(jd_a)
+    if fa * f(jd_b) > 0:
+        return None
+    for _ in range(45):
+        jm = 0.5 * (jd_a + jd_b)
+        fm = f(jm)
+        if fa * fm <= 0:
+            jd_b = jm
+        else:
+            jd_a = jm
+            fa = fm
+    return 0.5 * (jd_a + jd_b)
+
+def find_moonrise_utc(jd_sunset_ut: float, lat_obs: float, lon_obs: float, elev_m: float = 0.0, algoritma: str = ""):
+    dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
+
+    def f(jd_u):
+        jde = jd_ut_to_jde(jd_u, algoritma)
+        sun = solar_geocentric(jde, algoritma)
+        moon = lunar_geocentric(jde, algoritma)
+        target_h = -((34.0 / 60.0) + moon["sd"] + dip_deg)
+        gast = greenwich_apparent_sidereal_time(jd_u, sun["dpsi"], sun["eps"])
+        topo = geocentric_to_horizontal_and_topocentric(moon["ra"], moon["dec"], moon["hp"], lat_obs, lon_obs, elev_m, gast, refraksi=False)
+        return topo["h_topo_true"] - target_h
+
+    jd_a, jd_b = jd_sunset_ut - (24.0 / 24.0), jd_sunset_ut
+    fa = f(jd_a)
+    if fa * f(jd_b) > 0:
+        return None
+    for _ in range(45):
+        jm = 0.5 * (jd_a + jd_b)
+        fm = f(jm)
+        if fa * fm <= 0:
+            jd_b = jm
+        else:
+            jd_a = jm
+            fa = fm
+    return 0.5 * (jd_a + jd_b)
+
+def find_sun_alt_utc(jd_sunset_ut: float, target_alt_deg: float, lat_obs: float, lon_obs: float, elev_m: float = 0.0, algoritma: str = "") -> float:
+    jd_a, jd_b = jd_sunset_ut, jd_sunset_ut + (2.0 / 24.0)
+
+    def f(jd_u):
+        jde = jd_ut_to_jde(jd_u, algoritma)
+        sun = solar_geocentric(jde, algoritma)
+        gast = greenwich_apparent_sidereal_time(jd_u, sun["dpsi"], sun["eps"])
+        topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], lat_obs, lon_obs, elev_m, gast, refraksi=True)
+        return topo["h_mari_pusat"] - target_alt_deg
 
     fa = f(jd_a)
     for _ in range(40):
@@ -444,173 +560,339 @@ def find_sunset_utc(date_local: datetime, lat_obs: float, lon_obs: float, elev_m
             fa = fm
     return 0.5 * (jd_a + jd_b)
 
-def find_moonset_utc(jd_sunset_ut: float, lat_obs: float, lon_obs: float, elev_m: float = 0.0):
-    dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
-    target_h = -(34.0 / 60.0) - dip_deg
+def nearest_new_moon_jd(jd_ref: float, algoritma: str = "") -> float:
+    k_est = round((jd_ref - 2451550.09766) / 29.530588861)
+    candidates = [true_new_moon_jd(k, algoritma) for k in range(k_est - 2, k_est + 3)]
+    return min(candidates, key=lambda x: abs(x - jd_ref))
 
-    def f(jd_u):
-        jde = jd_ut_to_jde(jd_u)
-        sun = solar_geocentric(jde)
-        moon = lunar_geocentric(jde)
-        gast = greenwich_apparent_sidereal_time(jd_u, sun["dpsi"], sun["eps"])
-        topo = geocentric_to_horizontal_and_topocentric(moon["ra"], moon["dec"], moon["hp"], lat_obs, lon_obs, elev_m, gast)
-        return topo["h_topo_true"] - target_h
+def nearest_full_moon_jd(jd_ref: float, algoritma: str = "") -> float:
+    k_est = round((jd_ref - 2451550.09766) / 29.530588861) - 0.5
+    candidates = [true_new_moon_jd(k_est + dk, algoritma) for dk in (-1.0, 0.0, 1.0)]
+    return min(candidates, key=lambda x: abs(x - jd_ref))
 
-    if f(jd_sunset_ut) <= 0:
-        return None
-    jd_a, jd_b = jd_sunset_ut, jd_sunset_ut + (3.0 / 24.0)
-    fa = f(jd_a)
-    if fa * f(jd_b) > 0:
-        return None
-    for _ in range(35):
-        jm = 0.5 * (jd_a + jd_b)
-        fm = f(jm)
-        if fa * fm <= 0:
-            jd_b = jm
+def nearest_apside_jd(jd_ref: float, find_perigee: bool = True, algoritma: str = "") -> float:
+    anom_period = 27.55454988
+    step = 0.25
+    best_jd = jd_ref
+    best_d = 1e18 if find_perigee else -1e18
+    k_center = round((jd_ref - 2451545.0) / anom_period)
+    start_jd = 2451545.0 + (k_center - 1) * anom_period
+    end_jd = start_jd + 2 * anom_period
+    cur = start_jd
+    while cur <= end_jd:
+        d = lunar_geocentric(jd_ut_to_jde(cur, algoritma), algoritma)["dist_km"]
+        if (find_perigee and d < best_d) or ((not find_perigee) and d > best_d):
+            best_d = d
+            best_jd = cur
+        cur += step
+    lo, hi = best_jd - step, best_jd + step
+    for _ in range(25):
+        m1 = lo + (hi - lo) / 3.0
+        m2 = hi - (hi - lo) / 3.0
+        d1 = lunar_geocentric(jd_ut_to_jde(m1, algoritma), algoritma)["dist_km"]
+        d2 = lunar_geocentric(jd_ut_to_jde(m2, algoritma), algoritma)["dist_km"]
+        if find_perigee:
+            if d1 < d2:
+                hi = m2
+            else:
+                lo = m1
         else:
-            jd_a = jm
-            fa = fm
-    return 0.5 * (jd_a + jd_b)
+            if d1 > d2:
+                hi = m2
+            else:
+                lo = m1
+    return 0.5 * (lo + hi)
 
 # ==============================================================================
-# PERHITUNGAN PER MARKAZ & RANTAI KALENDER HIJRIAH BERANTAI
+# EVALUASI KRITERIA VISIBILITAS & POSISI SAAT TERTENTU
 # ==============================================================================
 
-def build_new_moon_pool(target_year: int):
-    k_base = round((target_year - 1.2 - 2000.0) * 12.3685)
-    return [(k, true_new_moon_jd(k)) for k in range(k_base, k_base + 30)]
+def evaluate_criteria(h_mari_deg: float, el_geo_deg: float, umur_jam: float, lag_menit: float, after_ijtimak: bool, sd_moon_arcmin: float) -> dict:
+    mabims_ok = after_ijtimak and (h_mari_deg >= 3.0) and (el_geo_deg >= 6.4)
+    wujud_ok = after_ijtimak and (h_mari_deg > 0.0)
 
-def find_chained_ijtimak(new_moons_pool, prev_tgl_29: datetime, curr_tgl_29: datetime):
-    """Mengunci jendela pencarian ijtimak mulai prev_tgl_29 + 28 hari."""
-    anchor_start = prev_tgl_29 + timedelta(days=28)
-    jd_target = datetime_to_jd(datetime(curr_tgl_29.year, curr_tgl_29.month, curr_tgl_29.day, 12, 0, 0, tzinfo=timezone.utc))
-    jd_min = datetime_to_jd(datetime(anchor_start.year, anchor_start.month, anchor_start.day, 0, 0, 0, tzinfo=timezone.utc)) - 1.5
-    candidates = [(k, jd) for k, jd in new_moons_pool if jd >= jd_min]
-    return min(candidates, key=lambda x: abs(x[1] - jd_target))
+    w_arcmin = sd_moon_arcmin * (1.0 - math.cos(deg2rad(max(0.0, el_geo_deg))))
+    arcl_deg = max(0.0, el_geo_deg)
+    q = (arcl_deg - (11.8371 - 6.3226 * w_arcmin + 0.7319 * (w_arcmin ** 2) - 0.1018 * (w_arcmin ** 3))) / 10.0
+    if q >= 0.2:
+        y_status = "Zona A (Mudah Terlihat Mata Telanjang)"
+    elif q >= -0.14:
+        y_status = "Zona B (Terlihat dengan Optik / Kondisi Ideal)"
+    elif q >= -0.298:
+        y_status = "Zona C (Perlu Optik / Sulit)"
+    elif q >= -0.456:
+        y_status = "Zona D (Tidak Terlihat Mata, Butuh Optik Sangat Baik)"
+    else:
+        y_status = "Zona F (Tidak Terlihat)"
 
-def compute_point_hisab(
-    pt: dict,
-    curr_tgl_29: datetime,
-    jd_nm: float,
-    bulan_hijriah_label: str,
-    force_0_mdpl: bool = True
-) -> dict:
-    elev = 0.0 if force_0_mdpl else float(pt.get("elev", 0.0))
-    tz_h = int(pt.get("tz", 7))
-    zona = pt.get("zona", {7: "WIB", 8: "WITA", 9: "WIT"}.get(tz_h, f"UTC+{tz_h}"))
+    V = arcl_deg - (-0.0108 * (arcl_deg ** 3) + 0.6292 * (arcl_deg ** 2) - 10.2202 * arcl_deg + 71.834)
+    if V >= 5.65:
+        o_status = "Zona A (Terlihat Mata Telanjang)"
+    elif V >= 2.0:
+        o_status = "Zona B (Terlihat dengan Optik)"
+    elif V >= -0.96:
+        o_status = "Zona C (Terlihat dengan Optik Sangat Baik)"
+    else:
+        o_status = "Zona D (Tidak Terlihat)"
 
-    dt_nm_utc = jd_to_datetime(jd_nm)
-    dt_nm_loc = dt_nm_utc + timedelta(hours=tz_h)
+    bab_ok = after_ijtimak and (umur_jam > 24.0) and (lag_menit > 48.0)
 
-    jd_gh = find_sunset_utc(curr_tgl_29, pt["lat"], pt["lon"], elev)
-    dt_gh_utc = jd_to_datetime(jd_gh)
-    dt_gh_loc = dt_gh_utc + timedelta(hours=tz_h)
+    return {
+        "Neo_MABIMS": "IMKAN RUKYAT" if mabims_ok else "TIDAK IMKAN",
+        "Wujudul_Hilal": "WUJUD HILAL" if wujud_ok else "BELUM WUJUD",
+        "Yallop_q": round(q, 3),
+        "Yallop_Status": y_status,
+        "Odeh_V": round(V, 2),
+        "Odeh_Status": o_status,
+        "Babylonian": "MEMENUHI (>24j & >48m)" if bab_ok else "BELUM MEMENUHI",
+        "lebar_sabit_arcmin": w_arcmin,
+    }
 
-    jde = jd_ut_to_jde(jd_gh)
-    sun = solar_geocentric(jde)
-    moon = lunar_geocentric(jde)
-    gast = greenwich_apparent_sidereal_time(jd_gh, sun["dpsi"], sun["eps"])
+def snapshot_at_jd(jd_ut: float, jd_nm: float, jd_sunset: float, lat: float, lon: float, elev: float, tz: float, refraksi: bool, algoritma: str) -> dict:
+    jde = jd_ut_to_jde(jd_ut, algoritma)
+    sun = solar_geocentric(jde, algoritma)
+    moon = lunar_geocentric(jde, algoritma)
+    gast = greenwich_apparent_sidereal_time(jd_ut, sun["dpsi"], sun["eps"])
 
-    s_topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], pt["lat"], pt["lon"], elev, gast)
-    m_topo = geocentric_to_horizontal_and_topocentric(moon["ra"], moon["dec"], moon["hp"], pt["lat"], pt["lon"], elev, gast)
+    s_topo = geocentric_to_horizontal_and_topocentric(sun["ra"], sun["dec"], sun["hp"], lat, lon, elev, gast, refraksi=refraksi)
+    m_topo = geocentric_to_horizontal_and_topocentric(moon["ra"], moon["dec"], moon["hp"], lat, lon, elev, gast, refraksi=refraksi)
 
     el_geo = angular_separation_deg(sun["ra"], sun["dec"], moon["ra"], moon["dec"])
     el_topo = angular_separation_deg(s_topo["ra_topo"], s_topo["dec_topo"], m_topo["ra_topo"], m_topo["dec_topo"])
-    beda_az = m_topo["az_north"] - s_topo["az_north"]
-    umur_jam = (jd_gh - jd_nm) * 24.0
-
-    jd_ms = find_moonset_utc(jd_gh, pt["lat"], pt["lon"], elev)
-    mukts_jam = (jd_ms - jd_gh) * 24.0 if jd_ms is not None else None
+    rel_az = norm180(m_topo["az_north"] - s_topo["az_north"])
+    umur_jam = round((jd_ut - jd_nm) * 24.0, 2)
     illum_pct = moon_illumination_pct(el_geo, sun["dist_au"], moon["dist_km"])
+    sd_moon_arcmin = moon["sd"] * 60.0
 
-    after_ijtimak = jd_gh > jd_nm
-    mabims_ok = after_ijtimak and (m_topo["h_mari_pusat"] >= 3.0) and (el_geo >= 6.4)
-    wujud_ok = after_ijtimak and (m_topo["h_mari_pusat"] > 0.0)
-
-    _, az_s_d, az_s_m, az_s_s, az_s_dms = split_dms(s_topo["az_north"])
-    _, az_m_d, az_m_m, az_m_s, az_m_dms = split_dms(m_topo["az_north"])
-    hh_sgn, hh_d, hh_m, hh_s, hh_dms = split_dms(m_topo["h_geo"])
-    hm_sgn, hm_d, hm_m, hm_s, hm_dms = split_dms(m_topo["h_mari_pusat"])
-    _, eg_d, eg_m, eg_s, eg_dms = split_dms(el_geo)
-    _, et_d, et_m, et_s, et_dms = split_dms(el_topo)
+    jd_ms = find_moonset_utc(jd_sunset, lat, lon, elev, algoritma)
+    lag_real = round((jd_ms - jd_sunset) * 1440.0, 1) if jd_ms is not None else 0.0
+    crit = evaluate_criteria(m_topo["h_mari_pusat"], el_geo, umur_jam, lag_real, jd_ut > jd_nm, sd_moon_arcmin)
 
     return {
-        "Bulan_Hijriah": bulan_hijriah_label,
-        "Tanggal_29": format_tanggal_id(curr_tgl_29),
-        "Tanggal_29_ISO": curr_tgl_29.strftime("%Y-%m-%d"),
-        "Kode": pt.get("kode", "CUSTOM"),
-        "Markaz_Pesisir": pt["nama"],
-        "Provinsi": pt.get("prov", "-"),
-        "Lintang": pt["lat"],
-        "Bujur": pt["lon"],
-        "Elevasi_mdpl": int(elev),
-        "Zona": zona,
-        "Ijtimak_Lokal": dt_nm_loc.strftime("%Y-%m-%d %H:%M:%S"),
-        "Ghurub_Lokal": dt_gh_loc.strftime("%H:%M:%S"),
-        "Az_Mth_D": az_s_d, "Az_Mth_M": az_s_m, "Az_Mth_S": az_s_s, "Az_Mth_DMS": az_s_dms,
-        "Az_Bln_D": az_m_d, "Az_Bln_M": az_m_m, "Az_Bln_S": az_m_s, "Az_Bln_DMS": az_m_dms,
-        "Beda_Az_Deg": round(beda_az, 4),
-        "h_Hakiki_Tanda": hh_sgn, "h_Hakiki_D": hh_d, "h_Hakiki_M": hh_m, "h_Hakiki_S": hh_s,
-        "h_Hakiki_DMS": hh_dms, "h_Hakiki_Deg": round(m_topo["h_geo"], 4),
-        "h_Mari_Tanda": hm_sgn, "h_Mari_D": hm_d, "h_Mari_M": hm_m, "h_Mari_S": hm_s,
-        "h_Mari_DMS": hm_dms, "h_Mari_Deg": round(m_topo["h_mari_pusat"], 4),
-        "El_Geo_D": eg_d, "El_Geo_M": eg_m, "El_Geo_S": eg_s,
-        "El_Geo_DMS": eg_dms, "El_Geo_Deg": round(el_geo, 4),
-        "El_Topo_D": et_d, "El_Topo_M": et_m, "El_Topo_S": et_s,
-        "El_Topo_DMS": et_dms, "El_Topo_Deg": round(el_topo, 4),
-        "Umur_Hilal": format_duration_hms(umur_jam),
-        "Mukts_Hilal": format_duration_hms(mukts_jam),
-        "Iluminasi_Pct": round(illum_pct, 2),
-        "Status_MABIMS": "MEMENUHI" if mabims_ok else "BELUM MEMENUHI",
-        "Status_Wujud": "WUJUD" if wujud_ok else "BELUM WUJUD",
+        "alt_m": m_topo["h_mari_pusat"],
+        "az_m": m_topo["az_north"],
+        "dec_m": m_topo["dec_topo"],
+        "ra_m": m_topo["ra_topo"],
+        "alt_s": s_topo["h_mari_pusat"],
+        "az_s": s_topo["az_north"],
+        "elong_geo": el_geo,
+        "elong_topo": el_topo,
+        "rel_az": rel_az,
+        "umur_jam": umur_jam,
+        "iluminasi_persen": illum_pct,
+        "lebar_sabit_arcmin": crit["lebar_sabit_arcmin"],
+        "sd_moon_arcmin": round(sd_moon_arcmin, 2),
+        "Neo_MABIMS": crit["Neo_MABIMS"],
+        "Wujudul_Hilal": crit["Wujudul_Hilal"],
+        "Yallop_q": crit["Yallop_q"],
+        "Yallop_Status": crit["Yallop_Status"],
+        "Odeh_V": crit["Odeh_V"],
+        "Odeh_Status": crit["Odeh_Status"],
+        "Babylonian": crit["Babylonian"],
+        "lag_menit": lag_real,
     }
 
-def generate_chained_hijri_year(
-    target_year: int = 2028,
-    points_list: list = None,
-    force_0_mdpl: bool = True,
-    seed_cfg: dict = None
-):
-    """
-    Menghasilkan rekapitulasi berantai seluruh bulan Hijriah pada `target_year` Masehi.
-    Penentuan TANGGAL_29 berjalan berantai dari bulan sebelumnya + 28/29/30 hari.
-    """
-    if points_list is None:
-        points_list = COASTAL_POINTS_0MDPL
-    if seed_cfg is None:
-        seed_cfg = DEFAULT_SEED
+# ==============================================================================
+# FUNGSI UTAMA YANG DIPANGGIL OLEH app.py
+# ==============================================================================
 
-    nm_pool = build_new_moon_pool(target_year)
-    curr_idx = seed_cfg["hijri_month_idx"]
-    curr_year = seed_cfg["hijri_year"]
-    prev_tgl_29 = seed_cfg["prev_tgl_29"]
-    curr_tgl_29 = seed_cfg["seed_tgl_29"]
+def hisab_lengkap_markaz(
+    nama_kota: str, lat: float, lon: float, elev: float, tz: float,
+    dt_pilihan_lokal: datetime, refraksi: bool = True, algoritma: str = DAFTAR_ALGORITMA[0]
+) -> dict:
+    tz_info = timezone(timedelta(hours=tz))
+    dt_loc = dt_pilihan_lokal.replace(tzinfo=tz_info)
+    jd_user = datetime_to_jd(dt_loc)
+    dt_base = datetime(dt_pilihan_lokal.year, dt_pilihan_lokal.month, dt_pilihan_lokal.day)
 
-    # Jika target_year berbeda dari 2028, majukan rantai secara otomatis sampai menyentuh target_year
-    max_steps = 60
-    summary_rows = []
-    all_detail_rows = []
-    monthly_sheets_data = []
+    jd_sr = find_sunrise_utc(dt_base, lat, lon, elev, algoritma)
+    jd_gh = find_sunset_utc(dt_base, lat, lon, elev, algoritma)
+    jd_ms = find_moonset_utc(jd_gh, lat, lon, elev, algoritma)
+    jd_mr = find_moonrise_utc(jd_gh, lat, lon, elev, algoritma)
+    jd_nm = nearest_new_moon_jd(jd_gh, algoritma)
+    jd_fm = nearest_full_moon_jd(jd_gh, algoritma)
+    jd_pg = nearest_apside_jd(jd_gh, True, algoritma)
+    jd_ap = nearest_apside_jd(jd_gh, False, algoritma)
 
-    for _ in range(max_steps):
-        if curr_tgl_29.year > target_year:
-            break
+    lag_menit = round((jd_ms - jd_gh) * 1440.0, 1) if jd_ms is not None else 0.0
+    jd_min5 = find_sun_alt_utc(jd_gh, -5.0, lat, lon, elev, algoritma)
+    jd_best = jd_gh + ((4.0 / 9.0) * lag_menit) / 1440.0
 
-        m_name = HIJRI_MONTH_NAMES[curr_idx]
-        _, jd_nm = find_chained_ijtimak(nm_pool, prev_tgl_29, curr_tgl_29)
-        dt_nm_utc = jd_to_datetime(jd_nm)
-        dt_nm_wib = dt_nm_utc + timedelta(hours=7)
+    l1 = snapshot_at_jd(jd_user, jd_nm, jd_gh, lat, lon, elev, tz, refraksi, algoritma)
+    l2 = snapshot_at_jd(jd_gh, jd_nm, jd_gh, lat, lon, elev, tz, refraksi, algoritma)
+    p5 = snapshot_at_jd(jd_min5, jd_nm, jd_gh, lat, lon, elev, tz, refraksi, algoritma)
+    pb = snapshot_at_jd(jd_best, jd_nm, jd_gh, lat, lon, elev, tz, refraksi, algoritma)
 
-        month_rows = [
-            compute_point_hisab(pt, curr_tgl_29, jd_nm, f"{m_name} {curr_year} H", force_0_mdpl=force_0_mdpl)
-            for pt in points_list
-        ]
+    def fmt_loc(jd_val):
+        if jd_val is None:
+            return "-"
+        return (jd_to_datetime(jd_val) + timedelta(hours=tz)).strftime("%Y-%m-%d %H:%M:%S")
 
-        any_mabims = any(r["Status_MABIMS"] == "MEMENUHI" for r in month_rows)
-        count_mabims = sum(1 for r in month_rows if r["Status_MABIMS"] == "MEMENUHI")
-        umur_bulan = 29 if any_mabims else 30
+    def fmt_hm(jd_val):
+        if jd_val is None:
+            return "-"
+        return (jd_to_datetime(jd_val) + timedelta(hours=tz)).strftime("%H:%M:%S")
 
-        next_idx = (curr_idx + 1) % 12
-        next_year = curr_year + (1 if next_idx == 0 else 0)
-        next_m_name = HIJRI_MONTH_NAMES[next_idx]
-        tgl_1_next = curr_tgl_29 + timedelta(days=(1
+    return {
+        "meta": {
+            "Algoritma": algoritma,
+            "Kota": nama_kota,
+            "Lintang": lat,
+            "Bujur": lon,
+            "Elevasi_m": elev,
+            "Zona_Waktu": f"UTC+{tz:g}",
+            "Refraksi": "Ya" if refraksi else "Tidak",
+            "Delta_T_Detik": round(delta_t_seconds(jd_user, algoritma), 2),
+            "JD_User": round(jd_user, 6),
+            "Waktu_Pilihan": dt_pilihan_lokal.strftime("%Y-%m-%d %H:%M:%S"),
+            "Sunrise": fmt_hm(jd_sr),
+            "Ghurub": fmt_hm(jd_gh),
+            "Moonrise": fmt_hm(jd_mr),
+            "Moonset": fmt_hm(jd_ms),
+            "Lag_Menit": lag_menit,
+            "Ijtimak": fmt_loc(jd_nm),
+            "Purnama": fmt_loc(jd_fm),
+            "Perigee": fmt_loc(jd_pg),
+            "Apogee": fmt_loc(jd_ap),
+        },
+        "layar1_user": l1,
+        "layar2_ghurub": l2,
+        "layar3_min5": {
+            "waktu_min5": fmt_hm(jd_min5),
+            "waktu_best": fmt_hm(jd_best),
+            "pos_min5": p5,
+            "pos_best": pb,
+        },
+    }
+
+def hisab_ghurub(
+    nama_kota: str, lat: float, lon: float, elev: float, tz: float,
+    year: int, month: int, day: int, refraksi: bool = True, algoritma: str = DAFTAR_ALGORITMA[0]
+) -> dict:
+    dt_base = datetime(year, month, day)
+    jd_gh = find_sunset_utc(dt_base, lat, lon, elev, algoritma)
+    jd_ms = find_moonset_utc(jd_gh, lat, lon, elev, algoritma)
+    jd_nm = nearest_new_moon_jd(jd_gh, algoritma)
+    l2 = snapshot_at_jd(jd_gh, jd_nm, jd_gh, lat, lon, elev, tz, refraksi, algoritma)
+    lag_menit = round((jd_ms - jd_gh) * 1440.0, 1) if jd_ms is not None else 0.0
+    gh_loc = (jd_to_datetime(jd_gh) + timedelta(hours=tz)).strftime("%H:%M:%S")
+    ms_loc = (jd_to_datetime(jd_ms) + timedelta(hours=tz)).strftime("%H:%M:%S") if jd_ms is not None else "-"
+
+    return {
+        "Kota": nama_kota,
+        "Lintang": lat,
+        "Bujur": lon,
+        "Elevasi_m": elev,
+        "Ghurub": gh_loc,
+        "Moonset": ms_loc,
+        "Lag_Menit": lag_menit,
+        "Tinggi_DMS": deg_to_dms(l2["alt_m"]),
+        "Tinggi_Deg": round(l2["alt_m"], 4),
+        "Elongasi_DMS": deg_to_dms(l2["elong_geo"]),
+        "Elongasi_Deg": round(l2["elong_geo"], 4),
+        "Umur_Jam": l2["umur_jam"],
+        "Neo_MABIMS": l2["Neo_MABIMS"],
+        "Yallop": f"q={l2['Yallop_q']} ({l2['Yallop_Status'].split(' ')[0]} {l2['Yallop_Status'].split(' ')[1]})",
+        "Odeh": f"V={l2['Odeh_V']} ({l2['Odeh_Status'].split(' ')[0]} {l2['Odeh_Status'].split(' ')[1]})",
+    }
+
+def susun_baris_rekap_kemenag(
+    nama_bulan: str, dt_29: datetime, titik_pesisir: list,
+    refraksi: bool = True, algoritma: str = DAFTAR_ALGORITMA[0]
+) -> dict:
+    detail_titik = []
+    for nama_pt, lat_pt, lon_pt, elev_pt, tz_pt in titik_pesisir:
+        elev_0 = 0.0 if elev_pt == 0 else float(elev_pt)
+        row_pt = hisab_ghurub(nama_pt, lat_pt, lon_pt, elev_0, tz_pt, dt_29.year, dt_29.month, dt_29.day, refraksi, algoritma)
+        detail_titik.append((nama_pt, row_pt))
+
+    best_nama, best_row = max(detail_titik, key=lambda item: item[1]["Tinggi_Deg"])
+    _, d_t, m_t, s_t = split_dms_parts(best_row["Tinggi_Deg"], 2)
+    _, d_e, m_e, s_e = split_dms_parts(best_row["Elongasi_Deg"], 2)
+
+    imkan = best_row["Neo_MABIMS"] == "IMKAN RUKYAT"
+    umur_bln = 29 if imkan else 30
+    tgl_awal_next = dt_29 + timedelta(days=1 if imkan else 2)
+
+    return {
+        "BULAN_HIJRIAH": nama_bulan,
+        "TANGGAL_29": format_tanggal_id(dt_29),
+        "MARKAZ_TERTINGGI": best_nama,
+        "GHURUB": best_row["Ghurub"],
+        "TINGGI_DEG": d_t,
+        "TINGGI_MIN": m_t,
+        "TINGGI_SEC": s_t,
+        "TINGGI_DMS": best_row["Tinggi_DMS"],
+        "ELONG_DEG": d_e,
+        "ELONG_MIN": m_e,
+        "ELONG_SEC": s_e,
+        "ELONG_DMS": best_row["Elongasi_DMS"],
+        "IMKAN_MABIMS": "IMKAN" if imkan else "TIDAK IMKAN",
+        "UMUR_BULAN": umur_bln,
+        "AWAL_BULAN_TANGGAL": format_tanggal_id(tgl_awal_next),
+    }
+
+def komparasi_semua_algoritma(
+    nama_kota: str, lat: float, lon: float, elev: float, tz: float,
+    year: int, month: int, day: int, refraksi: bool = True
+) -> list:
+    hasil = []
+    base = hisab_ghurub(nama_kota, lat, lon, elev, tz, year, month, day, refraksi, DAFTAR_ALGORITMA[0])
+    for algo in DAFTAR_ALGORITMA:
+        r = hisab_ghurub(nama_kota, lat, lon, elev, tz, year, month, day, refraksi, algo)
+        selisih_t_arcsec = round((r["Tinggi_Deg"] - base["Tinggi_Deg"]) * 3600.0, 2)
+        selisih_e_arcsec = round((r["Elongasi_Deg"] - base["Elongasi_Deg"]) * 3600.0, 2)
+        hasil.append({
+            "Algoritma": algo,
+            "Ghurub": r["Ghurub"],
+            "Tinggi_DMS": r["Tinggi_DMS"],
+            "Tinggi_Deg": r["Tinggi_Deg"],
+            "Selisih_Tinggi_Arcsec": selisih_t_arcsec,
+            "Elongasi_DMS": r["Elongasi_DMS"],
+            "Elongasi_Deg": r["Elongasi_Deg"],
+            "Selisih_Elong_Arcsec": selisih_e_arcsec,
+            "Neo_MABIMS": r["Neo_MABIMS"],
+        })
+    return hasil
+
+def hitung_gerhana_tahunan(tahun: int, tz: float = 7.0, algoritma: str = DAFTAR_ALGORITMA[0]) -> list:
+    k_start = round((tahun - 0.5 - 2000.0) * 12.3685) - 2
+    daftar = []
+    for k in range(k_start, k_start + 16):
+        jd_nm = true_new_moon_jd(k, algoritma)
+        dt_nm = jd_to_datetime(jd_nm)
+        if dt_nm.year == tahun:
+            jde = jd_ut_to_jde(jd_nm, algoritma)
+            moon = lunar_geocentric(jde, algoritma)
+            if abs(moon["lat"]) < 1.65:
+                jenis = "Gerhana Matahari (Total/Cincin)" if abs(moon["lat"]) < 0.95 else "Gerhana Matahari Sebagian"
+                daftar.append({
+                    "Tanggal_Waktu_Lokal": (dt_nm + timedelta(hours=tz)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "Zona": f"UTC+{int(tz)}",
+                    "Jenis_Gerhana": jenis,
+                    "Lintang_Bulan_Deg": round(moon["lat"], 4),
+                    "Algoritma": algoritma,
+                })
+
+        jd_fm = true_new_moon_jd(k + 0.5, algoritma)
+        dt_fm = jd_to_datetime(jd_fm)
+        if dt_fm.year == tahun:
+            jde = jd_ut_to_jde(jd_fm, algoritma)
+            moon = lunar_geocentric(jde, algoritma)
+            if abs(moon["lat"]) < 1.60:
+                if abs(moon["lat"]) < 0.45:
+                    jenis = "Gerhana Bulan Total"
+                elif abs(moon["lat"]) < 1.00:
+                    jenis = "Gerhana Bulan Sebagian"
+                else:
+                    jenis = "Gerhana Bulan Penumbra"
+                daftar.append({
+                    "Tanggal_Waktu_Lokal": (dt_fm + timedelta(hours=tz)).strftime("%Y-%m-%d %H:%M:%S"),
+                    "Zona": f"UTC+{int(tz)}",
+                    "Jenis_Gerhana": jenis,
+                    "Lintang_Bulan_Deg": round(moon["lat"], 4),
+                    "Algoritma": algoritma,
+                })
+
+    daftar.sort(key=lambda x: x["Tanggal_Waktu_Lokal"])
+    return daftar

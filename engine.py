@@ -43,7 +43,6 @@ HIJRI_MONTH_NAMES = [
     "Ramadhan", "Syawal", "Dzulqa'dah", "Dzulhijjah"
 ]
 
-# Ejaan standar tabel sinkronisasi Kemenag RI
 KEMENAG_MONTH_NAMES = [
     "Muharam", "Safar", "Rabiulawal", "Rabiulakhir",
     "Jumadilawal", "Jumadilakhir", "Rajab", "Syakban",
@@ -56,11 +55,8 @@ BULAN_ID = [
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ]
 
-# Seed historis terverifikasi sebelum tahun 2028:
-# 29 Jumadil Akhir 1449 H = Senin, 29 Nov 2027 (belum imkan -> 1 Rajab = Rabu, 30 Nov 2027)
-# 29 Rajab 1449 H = Selasa, 28 Des 2027 (imkan -> 1 Sya'ban 1449 H = Rabu, 29 Des 2027 -> 29 Sya'ban = Rabu, 26 Jan 2028)
 DEFAULT_SEED = {
-    "hijri_month_idx": 6,       # 0-indexed: 6 = Rajab (evaluasi akhir Rajab -> menentukan awal Sya'ban 1449 H)
+    "hijri_month_idx": 6,
     "hijri_year": 1449,
     "prev_tgl_29": datetime(2027, 11, 29),
     "seed_tgl_29": datetime(2027, 12, 28),
@@ -89,7 +85,6 @@ def format_tanggal_tanpa_hari(dt: datetime) -> str:
     return f"{dt.day:02d} {BULAN_ID[dt.month]} {dt.year}"
 
 def split_dms(deg_val: float, sec_decimals: int = 2):
-    """Memecah derajat desimal menjadi (Tanda, D, M, S, string DMS) sesuai format Kemenag."""
     sign = "-" if deg_val < 0 else "+"
     abs_val = abs(deg_val)
     d = int(abs_val)
@@ -367,20 +362,14 @@ def geocentric_to_horizontal_and_topocentric(
     ra_deg: float, dec_deg: float, hp_deg: float,
     lat_obs: float, lon_obs: float, elev_m: float, gast_deg: float
 ) -> dict:
-    """
-    Menghitung Tinggi Hakiki Pusat Piringan dan Tinggi Mar'i Pusat Piringan.
-    Untuk titik pesisir 0 mdpl, elev_m = 0.0 sehingga dip = 0.
-    """
     phi = deg2rad(lat_obs)
     lst = norm360(gast_deg + lon_obs)
     H = deg2rad(norm180(lst - ra_deg))
     dec = deg2rad(dec_deg)
 
-    # 1. Tinggi Hakiki Pusat Piringan (Geocentric Altitude)
     sin_h0 = math.sin(phi) * math.sin(dec) + math.cos(phi) * math.cos(dec) * math.cos(H)
     h_geo = rad2deg(math.asin(max(-1.0, min(1.0, sin_h0))))
 
-    # 2. Paralaks Toposentris (Meeus Bab 40)
     u = math.atan(0.99664719 * math.tan(phi))
     rho_sin_phi = 0.99664719 * math.sin(u) + (elev_m / 6378140.0) * math.sin(phi)
     rho_cos_phi = math.cos(u) + (elev_m / 6378140.0) * math.cos(phi)
@@ -396,14 +385,9 @@ def geocentric_to_horizontal_and_topocentric(
     az_south = rad2deg(math.atan2(math.sin(H_topo), math.cos(H_topo) * math.sin(phi) - math.tan(dec_topo) * math.cos(phi)))
     az_north = norm360(az_south + 180.0)
 
-    # 3. Refraksi Atmosfer Bennett (Meeus Bab 16)
     h_ref_in = max(-1.0, h_topo_true)
     R_deg = (1.02 / math.tan(deg2rad(h_ref_in + 10.3 / (h_ref_in + 5.11)))) / 60.0
-
-    # 4. Kerendahan Ufuk / Dip (0.0 derajat pada elevasi 0 mdpl)
     dip_deg = 0.0293 * math.sqrt(max(0.0, elev_m))
-
-    # 5. Tinggi Hilal Mar'i Pusat Piringan (tanpa dikurangi maupun ditambah SD Bulan)
     h_mari_pusat = h_topo_true + R_deg + dip_deg
 
     return {
@@ -493,7 +477,6 @@ def build_new_moon_pool(target_year: int):
     return [(k, true_new_moon_jd(k)) for k in range(k_base, k_base + 36)]
 
 def find_chained_ijtimak(new_moons_pool, prev_tgl_29: datetime, curr_tgl_29: datetime):
-    """Mengunci jendela pencarian ijtimak mulai prev_tgl_29 + 28 hari."""
     anchor_start = prev_tgl_29 + timedelta(days=28)
     jd_target = datetime_to_jd(datetime(curr_tgl_29.year, curr_tgl_29.month, curr_tgl_29.day, 12, 0, 0, tzinfo=timezone.utc))
     jd_min = datetime_to_jd(datetime(anchor_start.year, anchor_start.month, anchor_start.day, 0, 0, 0, tzinfo=timezone.utc)) - 1.5
@@ -583,10 +566,6 @@ def generate_chained_hijri_year(
     force_0_mdpl: bool = True,
     seed_cfg: dict = None
 ):
-    """
-    Menghasilkan rekapitulasi berantai seluruh bulan Hijriah pada `target_year` Masehi.
-    Penentuan TANGGAL_29 berjalan berantai dari bulan sebelumnya + 28/29/30 hari.
-    """
     if points_list is None:
         points_list = COASTAL_POINTS_0MDPL
     if seed_cfg is None:
@@ -617,7 +596,6 @@ def generate_chained_hijri_year(
         next_m_name = HIJRI_MONTH_NAMES[next_idx]
         next_m_kemenag = KEMENAG_MONTH_NAMES[next_idx]
 
-        # Label bulan yang sedang ditentukan awal bulannya (contoh: Ramadhan 1449 H)
         target_bulan_label = f"{next_m_name} {next_year} H"
         target_bulan_kemenag = f"{next_m_kemenag} {next_year} H"
 
@@ -635,7 +613,6 @@ def generate_chained_hijri_year(
         low_pt = min(month_rows, key=lambda r: r["h_Mari_Deg"])
         high_pt = max(month_rows, key=lambda r: r["h_Mari_Deg"])
 
-        # Simpan hanya bulan-bulan yang awal bulannya jatuh di target_year (Jan - Des target_year)
         if tgl_1_next.year == target_year:
             summary_row = {
                 "No": len(summary_rows) + 1,
@@ -648,7 +625,6 @@ def generate_chained_hijri_year(
                 "Ijtimak_Jam_WIB": dt_nm_wib.strftime("%H:%M:%S WIB"),
                 "Tanggal_29": format_tanggal_id(curr_tgl_29),
                 "Tanggal_29_ISO": curr_tgl_29.strftime("%Y-%m-%d"),
-                # Hilal Terendah (Tinggi Mar'i Pusat Piringan & Elongasi Geosentrik)
                 "Terendah_Lokasi": low_pt["Markaz_Pesisir"],
                 "Terendah_Tinggi_D": low_pt["h_Mari_D"],
                 "Terendah_Tinggi_M": low_pt["h_Mari_M"],
@@ -660,7 +636,6 @@ def generate_chained_hijri_year(
                 "Terendah_Elong_S": low_pt["El_Geo_S"],
                 "Terendah_Elong_DMS": low_pt["El_Geo_DMS"],
                 "Terendah_Elong_Deg": low_pt["El_Geo_Deg"],
-                # Hilal Tertinggi (Tinggi Mar'i Pusat Piringan & Elongasi Geosentrik)
                 "Tertinggi_Lokasi": high_pt["Markaz_Pesisir"],
                 "Tertinggi_Tinggi_D": high_pt["h_Mari_D"],
                 "Tertinggi_Tinggi_M": high_pt["h_Mari_M"],
@@ -672,7 +647,6 @@ def generate_chained_hijri_year(
                 "Tertinggi_Elong_S": high_pt["El_Geo_S"],
                 "Tertinggi_Elong_DMS": high_pt["El_Geo_DMS"],
                 "Tertinggi_Elong_Deg": high_pt["El_Geo_Deg"],
-                # Awal Bulan
                 "Awal_Bulan_Hari": HARI_ID[tgl_1_next.weekday()],
                 "Awal_Bulan_Tanggal": format_tanggal_tanpa_hari(tgl_1_next),
                 "Awal_Bulan_Lengkap": format_tanggal_id(tgl_1_next),
@@ -684,7 +658,6 @@ def generate_chained_hijri_year(
             all_detail_rows.extend(month_rows)
             monthly_sheets_data.append((target_bulan_kemenag, summary_row, month_rows))
 
-        # Majukan rantai ke bulan Hijriah berikutnya
         prev_tgl_29 = curr_tgl_29
         curr_tgl_29 = tgl_1_next + timedelta(days=28)
         curr_idx = next_idx
@@ -702,10 +675,6 @@ def export_kemenag_excel_bytes(
     points_list: list = None,
     force_0_mdpl: bool = True
 ) -> bytes:
-    """
-    Membuat workbook Excel (.xlsx) lengkap dalam bentuk bytes siap unduh,
-    dengan struktur header bertingkat yang cocok dengan tabel Sinkronisasi Kemenag RI.
-    """
     if points_list is None:
         points_list = COASTAL_POINTS_0MDPL
 
@@ -717,7 +686,6 @@ def export_kemenag_excel_bytes(
 
     wb = openpyxl.Workbook()
 
-    # Palet warna profesional (Navy & Gold/Slate Kemenag)
     navy_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
     sub_navy_fill = PatternFill(start_color="2C5282", end_color="2C5282", fill_type="solid")
     gold_fill = PatternFill(start_color="F6E05E", end_color="F6E05E", fill_type="solid")
@@ -744,9 +712,7 @@ def export_kemenag_excel_bytes(
     align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
     align_right = Alignment(horizontal="right", vertical="center", wrap_text=True)
 
-    # ==========================================================================
-    # SHEET 1: REKAP_KEMENAG (Format Tabel Sinkronisasi Kemenag RI)
-    # ==========================================================================
+    # SHEET 1: REKAP_KEMENAG
     ws_rekap = wb.active
     ws_rekap.title = f"Rekap_Kemenag_{target_year}M"
     ws_rekap.views.sheetView[0].showGridLines = True
@@ -769,7 +735,6 @@ def export_kemenag_excel_bytes(
     ws_rekap["A3"].font = font_subtitle
     ws_rekap["A3"].alignment = align_center
 
-    # Header 3 Tingkat (Baris 5, 6, 7) identik struktur kolom Tabel Sinkronisasi Kemenag
     merges_hdr = [
         "A5:A7", "B5:B7", "C5:C7",
         "D5:F5", "D6:D7", "E6:E7", "F6:F7",
@@ -807,7 +772,6 @@ def export_kemenag_excel_bytes(
             cell.alignment = align_center
             cell.border = border_hdr
 
-    # Isi Data 12 Bulan
     start_row = 8
     for idx, row in enumerate(summary_rows):
         r = start_row + idx
@@ -862,7 +826,6 @@ def export_kemenag_excel_bytes(
                 if c in (2, 22, 23):
                     cell.font = font_bold
 
-    # Baris Ringkasan Statistik di bawah tabel Rekap
     stat_start = start_row + len(summary_rows) + 2
     ws_rekap.cell(stat_start, 2, "RINGKASAN STATISTIK TAHUN " + str(target_year)).font = font_subtitle
     ws_rekap.cell(stat_start + 1, 2, "Total Bulan Imkan Rukyat (29 Hari):").font = font_bold
@@ -880,9 +843,7 @@ def export_kemenag_excel_bytes(
         ws_rekap.column_dimensions[get_column_letter(col_idx)].width = width
     ws_rekap.freeze_panes = "D8"
 
-    # ==========================================================================
-    # SHEET 2: DATA_24_TITIK_0MDPL (Semua Baris Perhitungan Markaz Pesisir)
-    # ==========================================================================
+    # SHEET 2: DATA_24_TITIK_0MDPL
     ws_detail = wb.create_sheet(title="Detail_24_Markaz_0mdpl")
     ws_detail.views.sheetView[0].showGridLines = True
 
@@ -950,9 +911,7 @@ def export_kemenag_excel_bytes(
     ws_detail.freeze_panes = "E2"
     ws_detail.auto_filter.ref = f"A1:X{len(all_detail_rows) + 1}"
 
-    # ==========================================================================
-    # SHEET 3: ANALISIS_GRAFIK (Tabel Ringkas Numerik + Chart Tinggi & Elongasi)
-    # ==========================================================================
+    # SHEET 3: ANALISIS_GRAFIK
     ws_chart = wb.create_sheet(title=f"Grafik_Hilal_{target_year}")
     ws_chart.views.sheetView[0].showGridLines = True
 
@@ -1026,9 +985,7 @@ def export_kemenag_excel_bytes(
     chart2.height = 11
     ws_chart.add_chart(chart2, "E18")
 
-    # ==========================================================================
     # SHEET 4: REFERENSI_24_MARKAZ
-    # ==========================================================================
     ws_ref = wb.create_sheet(title="Referensi_24_Markaz")
     ref_headers = ["Kode", "Nama Lokasi Pesisir", "Provinsi", "Lintang (°)", "Bujur (°)", "Elevasi (mdpl)", "UTC Offset", "Zona Waktu"]
     ws_ref.append(ref_headers)

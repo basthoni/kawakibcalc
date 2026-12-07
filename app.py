@@ -118,8 +118,9 @@ BULAN_ID_MAP = {
 
 
 def parse_tanggal_id(teks_tgl: str) -> datetime:
-    bagian = teks_tgl.strip().split()
-    hari = int(bagian[0])
+    bersih = teks_tgl.split(", ", 1)[-1].strip()
+    bagian = bersih.split()
+    hari = int(bagian[0].rstrip(","))
     bulan = BULAN_ID_MAP[bagian[1].lower()]
     tahun = int(bagian[2])
     return datetime(tahun, bulan, hari)
@@ -346,7 +347,10 @@ elif mode == "3. Rekap Format Sinkronisasi Kemenag":
                     nama_bln, dt_29, MARKAZ_PESISIR_KEMENAG, refraksi, algoritma_aktif
                 )
                 hasil_rekap.append(baris)
-                prev_awal_bulan = parse_tanggal_id(baris["AWAL_BULAN_TANGGAL"])
+                if "AWAL_BULAN_ISO" in baris:
+                    prev_awal_bulan = datetime.strptime(baris["AWAL_BULAN_ISO"], "%Y-%m-%d")
+                else:
+                    prev_awal_bulan = parse_tanggal_id(baris["AWAL_BULAN_TANGGAL"])
                 progress.progress((idx + 1) / len(DAFTAR_BULAN_2028M))
         else:
             if paket.startswith("Tab 1"):

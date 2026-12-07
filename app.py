@@ -70,7 +70,6 @@ MARKAZ_INDONESIA = [
     ("Merauke (Titik Timur)", -8.4932, 140.4018, 10, 9.0),
 ]
 
-# Titik pesisir ekstrem Indonesia pada elevasi standar 0 mdpl untuk Rekap Sinkronisasi Kemenag
 MARKAZ_PESISIR_KEMENAG = [
     ("Merauke", -8.4900, 140.4000, 0, 9.0),
     ("Jayapura", -2.5333, 140.7167, 0, 9.0),
@@ -95,7 +94,6 @@ PAKET_1448H = [
     ("Zulhijah 1448 H", datetime(2027, 5, 6)),
 ]
 
-# Seed berantai: 1 Syakban 1449 H = Rabu, 29 Desember 2027
 SEED_AWAL_SYAKBAN_1449H = datetime(2027, 12, 29)
 DAFTAR_BULAN_2028M = [
     "Ramadan 1449 H",
@@ -408,11 +406,18 @@ else:
     st.subheader("Daftar Gerhana Matahari & Bulan Tahunan (Menu 8 MoonCalc)")
     col_y, col_z = st.columns(2)
     tahun_gerhana = col_y.number_input("Tahun Masehi", min_value=1900, max_value=2100, value=tgl.year, step=1)
-    tz_gerhana = col_z.selectbox("Zona Waktu Tampilan", [7.0, 8.0, 9.0], format_func=lambda x: f"UTC+{int(x)}")
+    tz_gerhana = col_z.selectbox("Zona Waktu Tampilan", [7.0, 8.0, 9.0], index=0, format_func=lambda x: f"UTC+{int(x)}")
 
-    if st.button("Hitung Jadwal Gerhana", type="primary"):
-        hasil_gerhana = hitung_gerhana_tahunan(int(tahun_gerhana), tz_gerhana)
-        if hasil_gerhana:
-            st.dataframe(pd.DataFrame(hasil_gerhana), use_container_width=True, hide_index=True)
-        else:
-            st.info("Tidak ada data gerhana ditemukan pada rentang tersebut.")
+    if st.button("Cari Gerhana Tahunan", type="primary"):
+        hasil_gerhana = hitung_gerhana_tahunan(int(tahun_gerhana), tz_gerhana, algoritma_aktif)
+        df_gerhana = pd.DataFrame(hasil_gerhana)
+        st.dataframe(df_gerhana, use_container_width=True, hide_index=True)
+
+        buf = io.BytesIO()
+        df_gerhana.to_excel(buf, index=False, engine="openpyxl")
+        st.download_button(
+            label="📥 Unduh Daftar Gerhana (.xlsx)",
+            data=buf.getvalue(),
+            file_name=f"KawakibCalc_Gerhana_{int(tahun_gerhana)}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )

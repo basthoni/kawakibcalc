@@ -50,7 +50,7 @@ mc6_opts = {
 }
 
 @st.cache_data(show_spinner="Menghitung MoonCalc 6.0 untuk 1448 H & 2028 M...")
-def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v4"):
+def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v5"):
     opts_dict = dict(opts_tuple)
     return eng.generate_mooncalc_kemenag_all(
         force_0_mdpl=lock_0,
@@ -59,7 +59,7 @@ def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cac
     )
 
 rows_1448, rows_2028, all_details = load_hilal_mooncalc_data(
-    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v4"
+    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v5"
 )
 
 def _write_cell_safe(ws, row: int, col: int, value):
@@ -94,12 +94,13 @@ def build_filled_blanko_xlsx(template_bytes: bytes, eclipses_list: list) -> byte
     wb.save(out)
     return out.getvalue()
 
-tab_2028, tab_1448, tab_gerhana, tab_xlsx, tab_ref = st.tabs([
+tab_2028, tab_1448, tab_gerhana_global, tab_gerhana_lokal, tab_xlsx, tab_ref = st.tabs([
     "📅 Sheet '2028' (12 Bulan)",
     "🌙 Sheet 'Rmdn,Sywl,Zul 1448'",
-    "🌑 Gerhana 2028 (Format Persis & Kemenag)",
+    "🌐 Gerhana Global 2028 (Format Persis)",
+    "📍 Gerhana Lokal 2028 (Markaz)",
     "📥 Isi Otomatis File Blanko (.xlsx)",
-    "📖 Rujukan Kitab/Algoritma & 24 Markaz",
+    "📖 Rujukan & 24 Markaz",
 ])
 
 with tab_2028:
@@ -134,56 +135,94 @@ with tab_1448:
             c4.caption(r["Status_MABIMS"])
             st.code(r[tsv_key_26], language="text")
 
-with tab_gerhana:
-    st.subheader("🌑 Data Hisab Gerhana Bulan & Matahari 2028 M (MoonCalc 6.0)")
+with tab_gerhana_global:
+    st.subheader("🌐 Katalog Hisab Gerhana Global 2028 M (Format Hisab Astronomis Persis)")
+    st.caption(
+        "Perhitungan Geosentris Global (UT, WIB, WITA, WIT), fase kontak global P1–P4 / C1–C2, "
+        "koordinat puncak gerhana, wilayah cakupan global, serta baris siap copy-paste ke blanko Kemenag."
+    )
+    kat_filter = st.radio(
+        "Filter Kategori Gerhana (Format PERSIS):",
+        options=["Semua (5 Gerhana)", "Gerhana Bulan (3)", "Gerhana Matahari (2)"],
+        horizontal=True,
+    )
+    eclipses_global = eng.generate_eclipses_2028_mooncalc()
+    if kat_filter.startswith("Gerhana Bulan"):
+        eclipses_global = [g for g in eclipses_global if g.get("Kategori") == "BULAN"]
+    elif kat_filter.startswith("Gerhana Matahari"):
+        eclipses_global = [g for g in eclipses_global if g.get("Kategori") == "MATAHARI"]
+
+    tsv_key_g = "TSV_From_C" if from_c else "TSV_From_D"
+    for idx_g, g in enumerate(eclipses_global, 1):
+        is_lunar = g.get("Kategori") == "BULAN"
+        ikon = "🌕" if is_lunar else "☀️"
+        with st.container(border=True):
+            top1, top2 = st.columns([2.6, 1.4])
+            top1.markdown(f"### {ikon} {idx_g}. {g.get('Peristiwa', '-')}")
+            top1.caption(
+                f"📅 **{g.get('Tanggal_WIB', '-')}** • Perkiraan Hijriah: **{g.get('Tanggal_Hijriah', '-')}** • "
+                f"Siklus Saros: **{g.get('Saros', '-')}**"
+            )
+            if "TERAMATI PENUH" in g.get("Visibilitas", ""):
+                top2.success(f"🇮🇩 {g.get('Visibilitas', '-')}")
+            elif "Teramati sebagai" in g.get("Visibilitas", ""):
+                top2.warning(f"🇮🇩 {g.get('Visibilitas', '-')}")
+            else:
+                top2.info(f"🇮🇩 {g.get('Visibilitas', '-')}")
+
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Puncak Global (WIB)", g.get("Puncak_WIB", "-"), f"{g.get('Puncak_UT', '-')} UT")
+            m2.metric(
+                "Magnitudo Umbra / Sentral",
+                f"{g.get('Magnitudo', '-')}",
+                f"Penumbra: {g.get('Magnitudo_Penumbra', '-')}",
+            )
+            m3.metric("Nilai Gamma (γ)", f"{g.get('Gamma', '-')}", f"Saros {g.get('Saros', '-')}")
+            if is_lunar:
+                m4.metric(
+                    "Durasi Totalitas / Umbra",
+                    g.get("Durasi_Totalitas", "-") if g.get("Magnitudo", 0) >= 1.0 else g.get("Durasi_Umbra", "-"),
+                    f"Penumbra: {g.get('Durasi_Penumbra', '-')}",
+                )
+            else:
+                m4.metric(
+                    "Koordinat Puncak Global",
+                    g.get("Koordinat_Puncak", "-"),
+                    f"Durasi Sentral: {g.get('Durasi_Umbra', '-')}",
+                )
+
+            st.markdown(f"**🌍 Wilayah Cakupan Global:** {g.get('Cakupan_Global', '-')}")
+            st.markdown("**⏱️ Tabel Fase Kontak Gerhana Global (UT & Zona Waktu Indonesia):**")
+            st.dataframe(pd.DataFrame(g.get("Kontak_Global", [])), use_container_width=True, hide_index=True)
+
+            st.caption("📋 **Baris Siap Copy-Paste ke Sheet `Gerhana` Blanko Kemenag:**")
+            st.code(g.get(tsv_key_g, ""), language="text")
+
+with tab_gerhana_lokal:
+    st.subheader("📍 Hisab Visibilitas Gerhana Lokal 2028 M (Toposentris Markaz)")
     markaz_map = {f"{p['kode']} — {p['nama']} ({p['zona']})": p for p in eng.COASTAL_POINTS_0MDPL}
     sel_markaz_label = st.selectbox(
-        "📍 Pilih Markaz Pengamatan Gerhana (Toposentris Lokal):",
+        "Pilih Markaz Pengamatan Lokal:",
         options=list(markaz_map.keys()),
         index=9,  # Pantai Marina / Mangkang, Semarang
     )
     sel_markaz = markaz_map[sel_markaz_label]
-    eclipses_2028 = eng.generate_eclipses_2028_mooncalc(markaz=sel_markaz)
+    eclipses_lokal = eng.generate_eclipses_2028_mooncalc(markaz=sel_markaz)
 
-    tsv_key_g = "TSV_From_C" if from_c else "TSV_From_D"
-    for idx_g, g in enumerate(eclipses_2028, 1):
+    for idx_g, g in enumerate(eclipses_lokal, 1):
         ikon = "🌕" if g.get("Kategori") == "BULAN" else "☀️"
-        peristiwa = g.get("Peristiwa", "-")
-        tgl_wib = g.get("Tanggal_WIB", "-")
-        tgl_hij = g.get("Tanggal_Hijriah", "-")
         status_mkz = g.get("Status_Markaz", "-")
-
         with st.container(border=True):
-            h_col1, h_col2 = st.columns([2.5, 1.5])
-            h_col1.markdown(f"### {ikon} {idx_g}. {peristiwa}")
-            h_col1.caption(f"📅 **{tgl_wib}** • Perkiraan Hijriah: **{tgl_hij}**")
+            h1, h2 = st.columns([2.5, 1.5])
+            h1.markdown(f"### {ikon} {idx_g}. {g.get('Peristiwa', '-')} ({g.get('Tanggal_WIB', '-')})")
             if "TERAMATI PENUH" in status_mkz:
-                h_col2.success(f"**{status_mkz}**")
+                h2.success(f"**{status_mkz}**")
             elif "TERAMATI SEBAGIAN" in status_mkz:
-                h_col2.warning(f"**{status_mkz}**")
+                h2.warning(f"**{status_mkz}**")
             else:
-                h_col2.error(f"**{status_mkz}**")
+                h2.error(f"**{status_mkz}**")
 
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Puncak Gerhana", g.get("Puncak_WIB", "-"), f"{g.get('Puncak_UT', '-')} UT")
-            m2.metric(
-                "Magnitudo Umbra / Maks",
-                f"{g.get('Magnitudo', '-')}",
-                f"Penumbra: {g.get('Magnitudo_Penumbra', '-')}" if g.get("Kategori") == "BULAN" else "Gerhana Matahari",
-            )
-            m3.metric("Nilai Gamma (γ)", f"{g.get('Gamma', '-')}")
-            m4.metric(
-                "Durasi Totalitas" if g.get("Magnitudo", 0) >= 1.0 and g.get("Kategori") == "BULAN" else "Durasi Umbra",
-                g.get("Durasi_Totalitas", "-") if (g.get("Magnitudo", 0) >= 1.0 and g.get("Kategori") == "BULAN") else g.get("Durasi_Umbra", "-"),
-                f"Penumbra: {g.get('Durasi_Penumbra', '-')}" if g.get("Kategori") == "BULAN" else "Fase Sentral",
-            )
-
-            st.markdown("**Tabel Fase Kontak & Posisi Toposentris (Format Hisab Astronomis Persis):**")
-            df_kontak = pd.DataFrame(g.get("Kontak", []))
-            st.dataframe(df_kontak, use_container_width=True, hide_index=True)
-
-            st.caption(f"📋 **Baris Siap Copy-Paste ke Sheet `Gerhana` Blanko Kemenag** ({g.get('Visibilitas', '-')}):")
-            st.code(g.get(tsv_key_g, ""), language="text")
+            st.dataframe(pd.DataFrame(g.get("Kontak_Lokal", [])), use_container_width=True, hide_index=True)
 
 with tab_xlsx:
     st.subheader("Isi Otomatis Seluruh Sheet pada File Blanko Kemenag (.xlsx)")

@@ -51,12 +51,12 @@ BULAN_ID = [
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ]
 
-# Seed berantai: 29 Rajab 1448 H = 18 Jan 2027 (mencakup 1448 H, 1449 H, dan seluruh 2028 M)
+# Seed berantai tepat: 29 Rajab 1448 H = 07 Jan 2027 (mencakup 1448 H, 1449 H, dan seluruh 2028 M)
 SEED_2027_TO_2028 = {
     "hijri_month_idx": 6,       # Rajab
     "hijri_year": 1448,
-    "prev_tgl_29": datetime(2026, 12, 20),
-    "seed_tgl_29": datetime(2027, 1, 18),
+    "prev_tgl_29": datetime(2026, 12, 9),
+    "seed_tgl_29": datetime(2027, 1, 7),
 }
 
 # ==============================================================================
@@ -513,11 +513,10 @@ def generate_mooncalc_kemenag_all(
         if curr_tgl_29.year > 2028:
             break
 
-        yr_dec = curr_tgl_29.year + (curr_tgl_29.month - 0.5) / 12.0 + curr_tgl_29.day / 365.25
-        k_est = round((yr_dec - 2000.0) * 12.3685)
+        jd_29_noon = gregorian_to_jd(curr_tgl_29.year, curr_tgl_29.month, curr_tgl_29.day + 0.5)
+        k_est = round((jd_29_noon - 2451550.09765) / SYNODIC_MONTH_DAYS)
         jde_approx = 2451550.09765 + SYNODIC_MONTH_DAYS * k_est
         jde_conj = find_conjunction_jde(jde_approx)
-        jd_29_noon = gregorian_to_jd(curr_tgl_29.year, curr_tgl_29.month, curr_tgl_29.day + 0.5)
         if jde_conj > jd_29_noon + 14.0:
             jde_conj = find_conjunction_jde(jde_approx - SYNODIC_MONTH_DAYS)
         elif jde_conj < jd_29_noon - 14.0:

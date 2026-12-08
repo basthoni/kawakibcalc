@@ -60,20 +60,19 @@ SEED_2027_TO_2028 = {
 
 # ==============================================================================
 # 2. KONSTANTA & INTI ALGORITMA KLASIK MOONCALC 6.0 (DR. MONZUR AHMED, OCT 2001)
-#    Persis sesuai spesifikasi README.TXT / README.PDF MoonCalc 6.0
 # ==============================================================================
-MOON_RADIUS_KM = 1737.8          # Diameter = 3475.6 km (README Bagian 9)
-EARTH_RADIUS_KM = 6378.14        # Standar Meeus / Duffett-Smith
-SYNODIC_MONTH_DAYS = 29.530589   # 29d 12h 44m 2.9s (README Bagian 9)
+MOON_RADIUS_KM = 1737.8
+EARTH_RADIUS_KM = 6378.14
+SYNODIC_MONTH_DAYS = 29.530589
 
 MC6_DEFAULT_OPTIONS = {
-    "criterion": 12,             # 12 = Yallop 1997/8 (Default MoonCalc 6.0)
-    "yallop_time_mode": "BT",    # "SS" (Sunset), "BT" (Best Time), "-5" (Sun -5 deg)
-    "topocentric": True,         # [T]opocentric (Default: True)
-    "refraction": True,          # Refraction correction (Default: True)
-    "apparent_sunset": True,     # [A]pparent sunset (Default: True)
-    "temperature_c": 25.0,       # 25 Celsius (README 3.10.14)
-    "pressure_mb": 1010.0,       # 1010 mb (README 3.10.15)
+    "criterion": 12,
+    "yallop_time_mode": "BT",
+    "topocentric": True,
+    "refraction": True,
+    "apparent_sunset": True,
+    "temperature_c": 25.0,
+    "pressure_mb": 1010.0,
 }
 
 def d2r(d: float) -> float:
@@ -160,7 +159,6 @@ def jd_to_datetime(jd: float) -> datetime:
     return datetime(yr, mo, dy, tzinfo=timezone.utc) + timedelta(seconds=total_sec)
 
 def delta_t_mooncalc6(year_decimal: float) -> float:
-    """Tabel & ekstrapolasi Delta T era rilis MoonCalc 6.0 (Oct 2001, Meeus 1991 / MICA)."""
     table_1990_2001 = {
         1990: 56.86, 1991: 57.57, 1992: 58.31, 1993: 59.12,
         1994: 59.98, 1995: 60.78, 1996: 61.63, 1997: 62.29,
@@ -454,7 +452,6 @@ def compute_mooncalc6_point(pt: dict, obs_date: datetime, jde_conj: float,
         opt["temperature_c"], opt["pressure_mb"],
     )
 
-    # Best Time untuk Yallop q-value
     jde_bt = jd_bt + dt_sec / 86400.0
     s_bt, m_bt = sun_geocentric(jde_bt), moon_geocentric(jde_bt)
     s_g_bt = equ_to_horiz_topo(s_bt["ra"], s_bt["dec"], s_bt["hp_deg"], s_bt["sd_deg"], jd_bt, pt["lat"], pt["lon"], 0.0, False, False)
@@ -499,6 +496,19 @@ def compute_mooncalc6_point(pt: dict, obs_date: datetime, jde_conj: float,
 # ==============================================================================
 # 3. REKAP BERANTAI MOONCALC 6.0 (1448 H & 2028 M) SIAP COPAS BLANKO KEMENAG
 # ==============================================================================
+def _find_conjunction_near_date(dt_ref: datetime):
+    jd_noon = gregorian_to_jd(dt_ref.year, dt_ref.month, dt_ref.day + 0.5)
+    k_est = round((jd_noon - 2451550.09765) / SYNODIC_MONTH_DAYS)
+    jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * k_est)
+    if jde_conj > jd_noon + 14.0:
+        jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * (k_est - 1))
+    elif jde_conj < jd_noon - 14.0:
+        jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * (k_est + 1))
+    dt_sec = delta_t_mooncalc6(dt_ref.year + (dt_ref.month - 0.5) / 12.0)
+    jd_conj_ut = jde_conj - dt_sec / 86400.0
+    dt_conj_wib = jd_to_datetime(jd_conj_ut) + timedelta(hours=7)
+    return jde_conj, jd_conj_ut, dt_conj_wib
+
 def generate_mooncalc_kemenag_all(
     points_list: list = None,
     force_0_mdpl: bool = True,
@@ -516,22 +526,9 @@ def generate_mooncalc_kemenag_all(
     rows_2028 = []
     all_details = []
 
+    # Loop hingga melewati seluruh bulan 2028 M (sekitar 26 lunasi sejak Jan 2027)
     for _ in range(30):
-        if curr_tgl_29.year > 2028:
-            break
-
-        jd_29_noon = gregorian_to_jd(curr_tgl_29.year, curr_tgl_29.month, curr_tgl_29.day + 0.5)
-        k_est = round((jd_29_noon - 2451550.09765) / SYNODIC_MONTH_DAYS)
-        jde_approx = 2451550.09765 + SYNODIC_MONTH_DAYS * k_est
-        jde_conj = find_conjunction_jde(jde_approx)
-        if jde_conj > jd_29_noon + 14.0:
-            jde_conj = find_conjunction_jde(jde_approx - SYNODIC_MONTH_DAYS)
-        elif jde_conj < jd_29_noon - 14.0:
-            jde_conj = find_conjunction_jde(jde_approx + SYNODIC_MONTH_DAYS)
-
-        dt_sec = delta_t_mooncalc6(curr_tgl_29.year + (curr_tgl_29.month - 0.5) / 12.0)
-        jd_conj_ut = jde_conj - dt_sec / 86400.0
-        dt_conj_wib = jd_to_datetime(jd_conj_ut) + timedelta(hours=7)
+        jde_conj, jd_conj_ut, dt_conj_wib = _find_conjunction_near_date(curr_tgl_29)
 
         next_idx = (curr_idx + 1) % 12
         next_year = curr_year + (1 if next_idx == 0 else 0)
@@ -566,14 +563,12 @@ def generate_mooncalc_kemenag_all(
         heg = format_dms_cells(high_pt["El_Geo_Deg"], with_dms_symbols)
         het = format_dms_cells(high_pt["El_Topo_Deg"], with_dms_symbols)
 
-        # Format 21 kolom (C s.d. W) untuk Sheet '2028'
         cells_21 = [
             "Moon Calc", ijtimak_hari, ijtimak_tgl, ijtimak_jam, tgl_29_str,
             low_pt["Markaz_Pesisir"], *lh, *leg,
             high_pt["Markaz_Pesisir"], *hh, *heg,
             awal_hari, awal_tgl,
         ]
-        # Format 26 kolom (C s.d. AB) untuk Sheet 'Rmdn,Sywl,Zul 1448'
         cells_26 = [
             "Moon Calc", ijtimak_hari, ijtimak_tgl, ijtimak_jam,
             low_pt["Markaz_Pesisir"], *lh, *let, *leg,
@@ -606,15 +601,28 @@ def generate_mooncalc_kemenag_all(
             "TSV_26_From_D": "\t".join(str(x) for x in cells_26[1:]),
         }
 
-        if next_year == 1448 and next_idx in (8, 9, 11):  # Ramadhan, Syawal, Zulhijah 1448 H
+        if next_year == 1448 and next_idx in (8, 9, 11):
             rows_1448.append(rec)
         if tgl_1_next.year == 2028:
             rows_2028.append(rec)
 
         all_details.extend(month_pts)
-        curr_tgl_29 = tgl_1_next + timedelta(days=28)
+
+        # Cari tanggal 29 bulan berikutnya secara deterministik berdasarkan ijtimak lunasi berikutnya
+        approx_next_conj_dt = jd_to_datetime(jd_conj_ut + SYNODIC_MONTH_DAYS) + timedelta(hours=7)
+        _, _, next_conj_wib = _find_conjunction_near_date(approx_next_conj_dt)
+        # Jika ijtimak bulan depan terjadi setelah maghrib (~18:00 WIB), tgl 29-nya adalah hari ijtimak;
+        # jika sebelum maghrib, tgl 29-nya adalah hari ijtimak (kecuali ijtimak dini hari <06:00 WIB -> H-1)
+        cand_29 = datetime(next_conj_wib.year, next_conj_wib.month, next_conj_wib.day)
+        if next_conj_wib.hour < 6:
+            cand_29 -= timedelta(days=1)
+
+        curr_tgl_29 = cand_29
         curr_idx = next_idx
         curr_year = next_year
+
+        if curr_tgl_29.year > 2028 and tgl_1_next.year > 2028:
+            break
 
     return rows_1448, rows_2028, all_details
 
@@ -631,7 +639,6 @@ def _besselian_eclipse_details(k: float, is_solar: bool) -> dict:
     F_deg = norm360(160.7108 + 390.67050284 * k - 0.0016118 * T2 - 0.00000227 * T3 + 0.000000011 * T4)
     Omega = d2r(norm360(124.7746 - 1.56375588 * k + 0.0020672 * T2 + 0.00000215 * T3))
 
-    # KOREKSI: 0.02665 dalam satuan derajat (Meeus Ch. 54, Eq. 54.3), harus dikonversi ke radian!
     F1 = d2r(F_deg - 0.02665 * math.sin(Omega))
     A1 = d2r(norm360(299.77 + 0.107408 * k - 0.009173 * T2))
 

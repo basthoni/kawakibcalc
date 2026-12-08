@@ -372,7 +372,6 @@ def _find_conjunction_near_date(dt_ref):
 
 def find_sunset_jd_ut(year, month, day, lat_deg, lon_deg, tz_hours, elev_m=0.0,
                       apparent=True, topocentric=True, temp_c=25.0, pressure_mb=1010.0) -> float:
-    # Terkunci pada jendela sore lokal (15:30 - 20:30 waktu lokal) agar tidak pernah melompat hari/sunrise
     jd_min = gregorian_to_jd(year, month, day + (15.5 - tz_hours) / 24.0)
     jd_max = gregorian_to_jd(year, month, day + (20.5 - tz_hours) / 24.0)
     jd_ut = gregorian_to_jd(year, month, day + (18.0 - tz_hours) / 24.0)
@@ -773,17 +772,42 @@ def compute_eclipse_2028_all() -> list:
         dt_ut = jd_to_datetime(jd_max_ut)
         dt_wib = dt_ut + timedelta(hours=7)
 
+        hari_wib = HARI_ID[dt_wib.weekday()]
+        tgl_wib_tanpa_hari = format_tanggal_tanpa_hari(dt_wib)
+        tgl_wib_full = format_tanggal_id(dt_wib)
+        puncak_wib = dt_wib.strftime("%H:%M:%S WIB")
+        puncak_ut = dt_ut.strftime("%H:%M:%S UT")
+
+        cells_gerhana = [
+            "Moon Calc",
+            hari_wib,
+            tgl_wib_tanpa_hari,
+            puncak_wib,
+            round(gamma, 4),
+            round(mag_val, 3),
+            ev["vis_id"],
+        ]
+
         results.append({
             "Kode": ev["kode"],
+            "Peristiwa": ev["jenis"],
             "Jenis_Gerhana": ev["jenis"],
-            "Tanggal_WIB": format_tanggal_id(dt_wib),
-            "Puncak_UT": dt_ut.strftime("%H:%M:%S UT"),
-            "Puncak_WIB": dt_wib.strftime("%H:%M:%S WIB"),
+            "Hari": hari_wib,
+            "Tanggal": tgl_wib_tanpa_hari,
+            "Tanggal_WIB": tgl_wib_full,
+            "Puncak_Gerhana": puncak_wib,
+            "Puncak_UT": puncak_ut,
+            "Puncak_WIB": puncak_wib,
             "Puncak_WITA": (dt_ut + timedelta(hours=8)).strftime("%H:%M:%S WITA"),
             "Puncak_WIT": (dt_ut + timedelta(hours=9)).strftime("%H:%M:%S WIT"),
             "Gamma": round(gamma, 4),
             "Magnitudo": round(mag_val, 3),
+            "Visibilitas": ev["vis_id"],
             "Visibilitas_Indonesia": ev["vis_id"],
+            "Keterangan": ev["vis_id"],
+            "Cells": cells_gerhana,
+            "TSV_From_C": "\t".join(str(x) for x in cells_gerhana),
+            "TSV_From_D": "\t".join(str(x) for x in cells_gerhana[1:]),
         })
     return results
 

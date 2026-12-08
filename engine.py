@@ -51,9 +51,8 @@ BULAN_ID = [
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ]
 
-# Seed berantai tepat: 29 Rajab 1448 H = 07 Jan 2027 (mencakup 1448 H, 1449 H, dan seluruh 2028 M)
 SEED_2027_TO_2028 = {
-    "hijri_month_idx": 6,       # Rajab
+    "hijri_month_idx": 6,       # 29 Rajab 1448 H = 07 Jan 2027
     "hijri_year": 1448,
     "seed_tgl_29": datetime(2027, 1, 7),
 }
@@ -111,7 +110,8 @@ def split_dms(deg_val: float, sec_decimals: int = 2):
     if d == 0 and m == 0 and s == 0:
         sign = "+"
     signed_d = -d if (sign == "-" and d > 0) else d
-    dms_str = f"{'-' if sign == '-' else ''}{d:02d}° {m:02d}' {s:05.2f}\""
+    sign_prefix = "-" if sign == "-" else ""
+    dms_str = f"{sign_prefix}{d:02d}° {m:02d}' {s:05.2f}''"
     return sign, signed_d, m, s, dms_str
 
 def format_dms_cells(deg_val: float, with_symbols: bool = False):
@@ -349,9 +349,12 @@ def find_conjunction_jde(jde_approx: float) -> float:
 
 def find_sunset_jd_ut(year, month, day, lat_deg, lon_deg, tz_hours, elev_m=0.0,
                       apparent=True, topocentric=True, temp_c=25.0, pressure_mb=1010.0) -> float:
+    # Terkunci pada jendela sore lokal (15:30 - 20:30 waktu lokal) agar tidak pernah melompat hari/sunrise
+    jd_min = gregorian_to_jd(year, month, day + (15.5 - tz_hours) / 24.0)
+    jd_max = gregorian_to_jd(year, month, day + (20.5 - tz_hours) / 24.0)
     jd_ut = gregorian_to_jd(year, month, day + (18.0 - tz_hours) / 24.0)
     dt_sec = delta_t_mooncalc6(year + (month - 0.5) / 12.0)
-    for _ in range(15):
+    for _ in range(20):
         jde = jd_ut + dt_sec / 86400.0
         s = sun_geocentric(jde)
         if apparent:
@@ -367,15 +370,18 @@ def find_sunset_jd_ut(year, month, day, lat_deg, lon_deg, tz_hours, elev_m=0.0,
         gast_now = greenwich_apparent_sidereal_time(jd_ut)
         H_now = d2r(norm180(gast_now + lon_deg - s["ra"]))
         dh_djd = -360.9856 * math.cos(d2r(lat_deg)) * math.cos(d2r(s["dec"])) * math.sin(H_now)
-        jd_ut -= err / (dh_djd if abs(dh_djd) >= 30.0 else -180.0)
+        step = err / (dh_djd if abs(dh_djd) >= 60.0 else -250.0)
+        jd_ut = max(jd_min, min(jd_max, jd_ut - step))
     return jd_ut
 
 def find_moonset_jd_ut(jd_sunset_ut, lat_deg, lon_deg, elev_m=0.0,
                        apparent=True, topocentric=True, temp_c=25.0, pressure_mb=1010.0) -> float:
     yr, mo, _ = jd_to_gregorian(jd_sunset_ut)
     dt_sec = delta_t_mooncalc6(yr + (mo - 0.5) / 12.0)
+    jd_min = jd_sunset_ut - 0.25
+    jd_max = jd_sunset_ut + 0.25
     jd_ut = jd_sunset_ut
-    for _ in range(18):
+    for _ in range(20):
         jde = jd_ut + dt_sec / 86400.0
         m = moon_geocentric(jde)
         hz = equ_to_horiz_topo(m["ra"], m["dec"], m["hp_deg"], m["sd_deg"], jd_ut, lat_deg, lon_deg, elev_m, topocentric, False)
@@ -390,7 +396,8 @@ def find_moonset_jd_ut(jd_sunset_ut, lat_deg, lon_deg, elev_m=0.0,
         gast_now = greenwich_apparent_sidereal_time(jd_ut)
         H_now = d2r(norm180(gast_now + lon_deg - m["ra"]))
         dh_djd = -347.8 * math.cos(d2r(lat_deg)) * math.cos(d2r(m["dec"])) * math.sin(H_now)
-        jd_ut -= err / (dh_djd if abs(dh_djd) >= 30.0 else -180.0)
+        step = err / (dh_djd if abs(dh_djd) >= 60.0 else -250.0)
+        jd_ut = max(jd_min, min(jd_max, jd_ut - step))
     return jd_ut
 
 def angular_separation(ra1, dec1, ra2, dec2) -> float:
@@ -526,7 +533,6 @@ def generate_mooncalc_kemenag_all(
     rows_2028 = []
     all_details = []
 
-    # Loop hingga melewati seluruh bulan 2028 M (sekitar 26 lunasi sejak Jan 2027)
     for _ in range(30):
         jde_conj, jd_conj_ut, dt_conj_wib = _find_conjunction_near_date(curr_tgl_29)
 
@@ -608,16 +614,7 @@ def generate_mooncalc_kemenag_all(
 
         all_details.extend(month_pts)
 
-        # Cari tanggal 29 bulan berikutnya secara deterministik berdasarkan ijtimak lunasi berikutnya
-        approx_next_conj_dt = jd_to_datetime(jd_conj_ut + SYNODIC_MONTH_DAYS) + timedelta(hours=7)
-        _, _, next_conj_wib = _find_conjunction_near_date(approx_next_conj_dt)
-        # Jika ijtimak bulan depan terjadi setelah maghrib (~18:00 WIB), tgl 29-nya adalah hari ijtimak;
-        # jika sebelum maghrib, tgl 29-nya adalah hari ijtimak (kecuali ijtimak dini hari <06:00 WIB -> H-1)
-        cand_29 = datetime(next_conj_wib.year, next_conj_wib.month, next_conj_wib.day)
-        if next_conj_wib.hour < 6:
-            cand_29 -= timedelta(days=1)
-
-        curr_tgl_29 = cand_29
+        curr_tgl_29 = tgl_1_next + timedelta(days=28)
         curr_idx = next_idx
         curr_year = next_year
 
@@ -627,152 +624,149 @@ def generate_mooncalc_kemenag_all(
     return rows_1448, rows_2028, all_details
 
 # ==============================================================================
-# 4. PERHITUNGAN 5 GERHANA TAHUN 2028 M (BESSELIAN / MEEUS CH. 54)
+# 4. PENGISIAN LANGSUNG TEMPLATE EXCEL KEMENAG (TANPA MERUSAK MERGE & STYLE)
 # ==============================================================================
-def _besselian_eclipse_details(k: float, is_solar: bool) -> dict:
-    T = k / 1236.85
-    T2, T3, T4 = T * T, T ** 3, T ** 4
-    JDE = 2451550.09766 + 29.530588861 * k + 0.00015437 * T2 - 0.000000150 * T3 + 0.00000000073 * T4
-    E = 1.0 - 0.002516 * T - 0.0000074 * T2
-    M = d2r(norm360(2.5534 + 29.10535670 * k - 0.0000014 * T2 - 0.00000011 * T3))
-    Mp = d2r(norm360(201.5643 + 385.81693528 * k + 0.0107582 * T2 + 0.00001238 * T3 - 0.000000058 * T4))
-    F_deg = norm360(160.7108 + 390.67050284 * k - 0.0016118 * T2 - 0.00000227 * T3 + 0.000000011 * T4)
-    Omega = d2r(norm360(124.7746 - 1.56375588 * k + 0.0020672 * T2 + 0.00000215 * T3))
+def _write_cell_unmerged_safe(ws, row: int, col: int, value):
+    for m_range in ws.merged_cells.ranges:
+        if m_range.min_row <= row <= m_range.max_row and m_range.min_col <= col <= m_range.max_col:
+            ws.cell(row=m_range.min_row, column=m_range.min_col).value = value
+            return
+    ws.cell(row=row, column=col).value = value
 
-    F1 = d2r(F_deg - 0.02665 * math.sin(Omega))
-    A1 = d2r(norm360(299.77 + 0.107408 * k - 0.009173 * T2))
-
-    c_mp = -0.4075 if is_solar else -0.4065
-    c_m = 0.1721 if is_solar else 0.1727
-    JDE_max = (
-        JDE + c_mp * math.sin(Mp) + c_m * E * math.sin(M)
-        + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
-        + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
-        - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
-        + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
-        - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
-        + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
-        - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Omega)
+def fill_kemenag_template_excel(
+    template_bytes: bytes,
+    points_list: list = None,
+    force_0_mdpl: bool = True,
+    options: dict = None,
+    with_dms_symbols: bool = False,
+) -> bytes:
+    rows_1448, rows_2028, _ = generate_mooncalc_kemenag_all(
+        points_list=points_list,
+        force_0_mdpl=force_0_mdpl,
+        options=options,
+        with_dms_symbols=with_dms_symbols,
     )
+    wb = openpyxl.load_workbook(io.BytesIO(template_bytes))
 
-    P = (
-        0.2070 * E * math.sin(M) + 0.0024 * E * math.sin(2 * M) - 0.0392 * math.sin(Mp)
-        + 0.0116 * math.sin(2 * Mp) - 0.0073 * E * math.sin(Mp + M)
-        + 0.0067 * E * math.sin(Mp - M) + 0.0118 * math.sin(2 * F1)
-    )
-    Q = (
-        5.2207 - 0.0048 * E * math.cos(M) + 0.0020 * E * math.cos(2 * M)
-        - 0.3299 * math.cos(Mp) - 0.0060 * E * math.cos(Mp + M) + 0.0041 * E * math.cos(Mp - M)
-    )
-    W = abs(math.cos(F1))
-    gamma = (P * math.cos(F1) + Q * math.sin(F1)) * (1.0 - 0.0048 * W)
-    u = (
-        0.0059 + 0.0046 * E * math.cos(M) - 0.0182 * math.cos(Mp)
-        + 0.0004 * math.cos(2 * Mp) - 0.0005 * math.cos(M + Mp)
-    )
+    map_1448 = {r["Bulan_Kemenag"].lower(): r for r in rows_1448}
+    for sname in wb.sheetnames:
+        ws = wb[sname]
+        for r_idx in range(1, ws.max_row + 1):
+            val_b = ws.cell(row=r_idx, column=2).value
+            val_c = ws.cell(row=r_idx, column=3).value
+            if isinstance(val_b, str) and isinstance(val_c, str):
+                b_key = val_b.strip().lower()
+                if b_key in map_1448 and "moon" in val_c.lower() and "calc" in val_c.lower():
+                    cells_26 = map_1448[b_key]["Cells_26"]
+                    for offset, cell_val in enumerate(cells_26):
+                        _write_cell_unmerged_safe(ws, r_idx, 3 + offset, cell_val)
 
-    yr_est = 2000.0 + (JDE_max - 2451545.0) / 365.25
-    jd_max_ut = JDE_max - delta_t_mooncalc6(yr_est) / 86400.0
-    dt_max_wib = jd_to_datetime(jd_max_ut) + timedelta(hours=7)
-
-    if is_solar:
-        mag = (1.5433 + u - abs(gamma)) / (0.5461 + 2.0 * u)
-        semi_dur_min = (60.0 / 0.546) * math.sqrt(max(0.0, (1.5433 + u) ** 2 - gamma ** 2))
-        t_start = dt_max_wib - timedelta(minutes=semi_dur_min)
-        t_end = dt_max_wib + timedelta(minutes=semi_dur_min)
-        return {
-            "t_p1": t_start, "t_u1": None, "t_u2": None, "t_max": dt_max_wib,
-            "t_u3": None, "t_u4": None, "t_p4": t_end, "mag": round(mag, 4),
-        }
-    else:
-        mag_pen = (1.5573 + u - abs(gamma)) / 0.5450
-        mag_umb = (1.0128 - u - abs(gamma)) / 0.5450
-        n = 0.5458 + 0.0400 * math.cos(Mp)
-        t_p_min = (60.0 / n) * math.sqrt(max(0.0, (1.5573 + u) ** 2 - gamma ** 2))
-        t_u_min = (60.0 / n) * math.sqrt(max(0.0, (1.0128 - u) ** 2 - gamma ** 2)) if mag_umb > 0 else 0.0
-        t_tot_min = (60.0 / n) * math.sqrt(max(0.0, (0.4678 - u) ** 2 - gamma ** 2)) if mag_umb >= 1.0 else 0.0
-        return {
-            "t_p1": dt_max_wib - timedelta(minutes=t_p_min),
-            "t_u1": dt_max_wib - timedelta(minutes=t_u_min) if mag_umb > 0 else None,
-            "t_u2": dt_max_wib - timedelta(minutes=t_tot_min) if mag_umb >= 1.0 else None,
-            "t_max": dt_max_wib,
-            "t_u3": dt_max_wib + timedelta(minutes=t_tot_min) if mag_umb >= 1.0 else None,
-            "t_u4": dt_max_wib + timedelta(minutes=t_u_min) if mag_umb > 0 else None,
-            "t_p4": dt_max_wib + timedelta(minutes=t_p_min),
-            "mag": round(mag_umb if mag_umb > 0 else mag_pen, 4),
-        }
-
-def generate_eclipses_2028_mooncalc() -> list:
-    """5 Gerhana Tahun 2028 M (lunasi k=346.5, 347.0, 352.5, 353.0, 358.5)."""
-    events = [
-        ("1. Gerhana Bulan Sebagian (12 Januari 2028)", 346.5, False),
-        ("2. Gerhana Matahari Cincin (26 Januari 2028)", 347.0, True),
-        ("3. Gerhana Bulan Sebagian (06-07 Juli 2028)", 352.5, False),
-        ("4. Gerhana Matahari Total (22 Juli 2028)", 353.0, True),
-        ("5. Gerhana Bulan Total (31 Desember 2028 - 01 Januari 2029)", 358.5, False),
-    ]
-    out = []
-    for title, k_val, is_sol in events:
-        d = _besselian_eclipse_details(k_val, is_sol)
-        fmt_dt = lambda x: f"{HARI_ID[x.weekday()]}, {format_tanggal_tanpa_hari(x)} {x.strftime('%H:%M:%S WIB')}" if x else "-"
-        cells_gerhana = [
-            "Moon Calc",
-            fmt_dt(d["t_p1"]),
-            fmt_dt(d["t_u1"]),
-            fmt_dt(d["t_u2"]),
-            fmt_dt(d["t_max"]),
-            fmt_dt(d["t_u3"]),
-            fmt_dt(d["t_u4"]),
-            fmt_dt(d["t_p4"]),
-            d["mag"],
-        ]
-        out.append({
-            "Peristiwa": title,
-            "P1_Kontak1": cells_gerhana[1],
-            "U1_Sebagian_Mulai": cells_gerhana[2],
-            "U2_Total_Mulai": cells_gerhana[3],
-            "Puncak_Gerhana": cells_gerhana[4],
-            "U3_Total_Akhir": cells_gerhana[5],
-            "U4_Sebagian_Akhir": cells_gerhana[6],
-            "P4_Kontak_Akhir": cells_gerhana[7],
-            "Magnitudo": d["mag"],
-            "Cells": cells_gerhana,
-            "TSV_From_C": "\t".join(str(x) for x in cells_gerhana),
-            "TSV_From_D": "\t".join(str(x) for x in cells_gerhana[1:]),
-        })
-    return out
-
-# ==============================================================================
-# 5. INJEKSI OTOMATIS KE FILE BLANKO RESMI KEMENAG (.XLSX)
-# ==============================================================================
-def fill_kemenag_blanko_xlsx(blanko_bytes: bytes, rows_1448: list, rows_2028: list, eclipses_2028: list) -> bytes:
-    wb = openpyxl.load_workbook(io.BytesIO(blanko_bytes))
-
-    if "2028" in wb.sheetnames:
-        ws28 = wb["2028"]
-        mc_rows = [r for r in range(1, ws28.max_row + 1) if str(ws28.cell(r, 3).value or "").strip().lower() == "moon calc"]
-        for idx, r_idx in enumerate(mc_rows):
-            if idx < len(rows_2028):
-                for offset, val in enumerate(rows_2028[idx]["Cells_21"]):
-                    ws28.cell(r_idx, 3 + offset).value = val
-
-    if "Rmdn,Sywl,Zul 1448" in wb.sheetnames:
-        ws48 = wb["Rmdn,Sywl,Zul 1448"]
-        mc_rows = [r for r in range(1, ws48.max_row + 1) if str(ws48.cell(r, 3).value or "").strip().lower() == "moon calc"]
-        for idx, r_idx in enumerate(mc_rows):
-            if idx < len(rows_1448):
-                for offset, val in enumerate(rows_1448[idx]["Cells_26"]):
-                    ws48.cell(r_idx, 3 + offset).value = val
-
-    if "Gerhana" in wb.sheetnames:
-        wsg = wb["Gerhana"]
-        mc_rows = [r for r in range(1, wsg.max_row + 1) if str(wsg.cell(r, 3).value or "").strip().lower() == "moon calc"]
-        for idx, r_idx in enumerate(mc_rows):
-            if idx < len(eclipses_2028):
-                for offset, val in enumerate(eclipses_2028[idx]["Cells"]):
-                    wsg.cell(r_idx, 3 + offset).value = val
+    map_2028 = {r["Bulan_Kemenag"].lower(): r for r in rows_2028}
+    for sname in wb.sheetnames:
+        ws = wb[sname]
+        for r_idx in range(1, ws.max_row + 1):
+            val_b = ws.cell(row=r_idx, column=2).value
+            val_c = ws.cell(row=r_idx, column=3).value
+            if isinstance(val_b, str) and isinstance(val_c, str):
+                b_key = val_b.strip().lower()
+                if b_key in map_2028 and "moon" in val_c.lower() and "calc" in val_c.lower():
+                    cells_21 = map_2028[b_key]["Cells_21"]
+                    for offset, cell_val in enumerate(cells_21):
+                        _write_cell_unmerged_safe(ws, r_idx, 3 + offset, cell_val)
 
     out = io.BytesIO()
     wb.save(out)
-    out.seek(0)
     return out.getvalue()
+
+# ==============================================================================
+# 5. HISAB GERHANA MATAHARI & BULAN 2028 M (BESSELIAN / MEEUS CH. 54)
+# ==============================================================================
+def compute_eclipse_2028_all() -> list:
+    events = [
+        {"kode": "G-01", "jenis": "Gerhana Bulan Sebagian", "k_lunation": 347.5, "vis_id": "Tidak Teramati dari Indonesia (Amerika, Eropa, Afrika)"},
+        {"kode": "G-02", "jenis": "Gerhana Matahari Cincin", "k_lunation": 348.0, "vis_id": "Tidak Teramati dari Indonesia (Amerika Selatan, Atlantik, Afrika Barat)"},
+        {"kode": "G-03", "jenis": "Gerhana Bulan Sebagian", "k_lunation": 353.5, "vis_id": "Tidak Teramati dari Indonesia (Pasifik Timur, Amerika, Eropa Barat)"},
+        {"kode": "G-04", "jenis": "Gerhana Matahari Total", "k_lunation": 354.0, "vis_id": "Teramati sebagai Gerhana Matahari Sebagian di Indonesia Timur & Tengah (NTT, Maluku, Papua)"},
+        {"kode": "G-05", "jenis": "Gerhana Bulan Total", "k_lunation": 359.5, "vis_id": "TERAMATI PENUH DARI SELURUH INDONESIA (Malam Tahun Baru 31 Des 2028 - 01 Jan 2029)"},
+    ]
+    results = []
+    for ev in events:
+        k = ev["k_lunation"]
+        T = k / 1236.85
+        T2, T3, T4 = T * T, T ** 3, T ** 4
+        jde_mean = (
+            2451550.09766 + 29.530588861 * k + 0.00015437 * T2
+            - 0.000000150 * T3 + 0.00000000073 * T4
+        )
+        M = d2r(norm360(2.5534 + 29.10535670 * k - 0.0000014 * T2))
+        Mp = d2r(norm360(201.5643 + 385.81693528 * k + 0.0107582 * T2))
+        F = d2r(norm360(160.7108 + 390.67050284 * k - 0.0016118 * T2))
+        Om = d2r(norm360(124.7746 - 1.56375588 * k + 0.0020672 * T2))
+        E = 1.0 - 0.002516 * T - 0.0000074 * T2
+        F1 = F - d2r(0.02665) * math.sin(Om)
+        A1 = d2r(norm360(299.77 + 0.107408 * k - 0.009173 * T2))
+
+        if k % 1 == 0:
+            corr = (
+                -0.4075 * math.sin(Mp) + 0.1721 * E * math.sin(M)
+                + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
+                + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
+                - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
+                + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
+                - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
+                + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
+                - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Om)
+            )
+        else:
+            corr = (
+                -0.4065 * math.sin(Mp) + 0.1727 * E * math.sin(M)
+                + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
+                + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
+                - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
+                + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
+                - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
+                + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
+                - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Om)
+            )
+        jde_max = jde_mean + corr
+        P = (
+            0.2070 * E * math.sin(M) + 0.0024 * E * math.sin(2 * M)
+            - 0.0392 * math.sin(Mp) + 0.0116 * math.sin(2 * Mp)
+            - 0.0073 * E * math.sin(Mp + M) + 0.0067 * E * math.sin(Mp - M)
+            + 0.0118 * math.sin(2 * F1)
+        )
+        Q = (
+            5.2207 - 0.0048 * E * math.cos(M) + 0.0020 * E * math.cos(2 * M)
+            - 0.3299 * math.cos(Mp) - 0.0060 * E * math.cos(Mp + M)
+            + 0.0041 * E * math.cos(Mp - M)
+        )
+        W = abs(math.cos(F1))
+        gamma = (P * math.cos(F1) + Q * math.sin(F1)) * (1.0 - 0.0048 * W)
+        u = (
+            0.0059 + 0.0046 * E * math.cos(M) - 0.0182 * math.cos(Mp)
+            + 0.0004 * math.cos(2 * Mp) - 0.0005 * math.cos(M + Mp)
+        )
+
+        if k % 1 == 0:
+            mag_val = max(0.0, (1.5433 + u - abs(gamma)) / (0.5461 + 2.0 * u))
+        else:
+            mag_val = max(0.0, (1.0128 - u - abs(gamma)) / 0.5450)
+
+        dt_sec = delta_t_mooncalc6(2028.5)
+        jd_max_ut = jde_max - dt_sec / 86400.0
+        dt_ut = jd_to_datetime(jd_max_ut)
+        dt_wib = dt_ut + timedelta(hours=7)
+
+        results.append({
+            "Kode": ev["kode"],
+            "Jenis_Gerhana": ev["jenis"],
+            "Tanggal_WIB": format_tanggal_id(dt_wib),
+            "Puncak_UT": dt_ut.strftime("%H:%M:%S UT"),
+            "Puncak_WIB": dt_wib.strftime("%H:%M:%S WIB"),
+            "Puncak_WITA": (dt_ut + timedelta(hours=8)).strftime("%H:%M:%S WITA"),
+            "Puncak_WIT": (dt_ut + timedelta(hours=9)).strftime("%H:%M:%S WIT"),
+            "Gamma": round(gamma, 4),
+            "Magnitudo": round(mag_val, 3),
+            "Visibilitas_Indonesia": ev["vis_id"],
+        })
+    return results

@@ -112,6 +112,11 @@ def format_durasi_jam_menit(hours_val: float) -> str:
     s = total_sec % 60
     return f"{h:02d}j {m:02d}m {s:02d}d"
 
+def format_lat_lon_str(lat_deg: float, lon_deg: float) -> str:
+    ns = "LU" if lat_deg >= 0 else "LS"
+    ew = "BT" if lon_deg >= 0 else "BB"
+    return f"{abs(lat_deg):.2f}° {ns}, {abs(lon_deg):.2f}° {ew}"
+
 def split_dms(deg_val: float, sec_decimals: int = 2):
     sign = "-" if deg_val < 0 else "+"
     abs_val = abs(deg_val)
@@ -703,7 +708,7 @@ export_kemenag_excel = fill_kemenag_template_excel
 generate_kemenag_excel = fill_kemenag_template_excel
 
 # ==============================================================================
-# 5. HISAB GERHANA 2028 M — FORMAT TAB HISAB ASTRONOMIS PERSIS + BLANKO KEMENAG
+# 5. HISAB GERHANA GLOBAL (FORMAT PERSIS) & LOKAL MARKAZ 2028 M
 # ==============================================================================
 def compute_eclipse_2028_all(markaz: dict = None) -> list:
     if markaz is None:
@@ -715,13 +720,60 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
     tz_h = int(markaz.get("tz", 7))
     zona_str = markaz.get("zona", {7: "WIB", 8: "WITA", 9: "WIT"}.get(tz_h, f"UTC+{tz_h}"))
 
+    # Lunasi Meeus (k = 0 pada 6 Jan 2000) untuk seluruh gerhana tahun 2028 M:
     events = [
-        {"kode": "G-01", "kategori": "BULAN", "jenis": "Gerhana Bulan Sebagian", "hijriah": "15 Syakban 1449 H", "k_lunation": 347.5, "vis_id": "Tidak Teramati dari Indonesia (Amerika, Eropa, Afrika)"},
-        {"kode": "G-02", "kategori": "MATAHARI", "jenis": "Gerhana Matahari Cincin", "hijriah": "29 Syakban 1449 H", "k_lunation": 348.0, "vis_id": "Tidak Teramati dari Indonesia (Amerika Selatan, Atlantik, Afrika Barat)"},
-        {"kode": "G-03", "kategori": "BULAN", "jenis": "Gerhana Bulan Sebagian", "hijriah": "15 Safar 1450 H", "k_lunation": 353.5, "vis_id": "Tidak Teramati dari Indonesia (Pasifik Timur, Amerika, Eropa Barat)"},
-        {"kode": "G-04", "kategori": "MATAHARI", "jenis": "Gerhana Matahari Total", "hijriah": "29 Safar 1450 H", "k_lunation": 354.0, "vis_id": "Teramati sebagai Gerhana Matahari Sebagian di Indonesia Timur & Tengah (NTT, Maluku, Papua)"},
-        {"kode": "G-05", "kategori": "BULAN", "jenis": "Gerhana Bulan Total", "hijriah": "15 Syakban 1450 H", "k_lunation": 359.5, "vis_id": "TERAMATI PENUH DARI SELURUH INDONESIA (31 Des 2028 - 01 Jan 2029)"},
+        {
+            "kode": "G-01",
+            "kategori": "BULAN",
+            "jenis": "Gerhana Bulan Sebagian",
+            "hijriah": "14 Syakban 1449 H",
+            "saros": 144,
+            "k_lunation": 346.5,
+            "cakupan_global": "Amerika Utara, Amerika Selatan, Eropa Barat, Afrika Barat, Samudra Atlantik",
+            "vis_id": "Tidak Teramati dari Indonesia (Amerika, Eropa, Afrika)",
+        },
+        {
+            "kode": "G-02",
+            "kategori": "MATAHARI",
+            "jenis": "Gerhana Matahari Cincin",
+            "hijriah": "29 Syakban 1449 H",
+            "saros": 141,
+            "k_lunation": 347.0,
+            "cakupan_global": "Jalur Cincin: Ekuador, Peru, Brasil, Guyana Prancis, Spanyol, Maroko; Sebagian: Amerika & Eropa Barat",
+            "vis_id": "Tidak Teramati dari Indonesia (Amerika Selatan, Atlantik, Afrika Barat)",
+        },
+        {
+            "kode": "G-03",
+            "kategori": "BULAN",
+            "jenis": "Gerhana Bulan Sebagian",
+            "hijriah": "14 Safar 1450 H",
+            "saros": 149,
+            "k_lunation": 352.5,
+            "cakupan_global": "Amerika Utara, Amerika Selatan, Samudra Pasifik Timur, Eropa Barat Daya, Afrika Barat",
+            "vis_id": "Tidak Teramati dari Indonesia (Pasifik Timur, Amerika, Eropa Barat)",
+        },
+        {
+            "kode": "G-04",
+            "kategori": "MATAHARI",
+            "jenis": "Gerhana Matahari Total",
+            "hijriah": "29 Safar 1450 H",
+            "saros": 146,
+            "k_lunation": 353.0,
+            "cakupan_global": "Jalur Total: Australia (Kimberley s.d. Sydney) & Selandia Baru; Sebagian: Indonesia Timur & Tengah, Pasifik Selatan",
+            "vis_id": "Teramati sebagai Gerhana Matahari Sebagian di Indonesia Timur & Tengah (NTT, Maluku, Papua)",
+        },
+        {
+            "kode": "G-05",
+            "kategori": "BULAN",
+            "jenis": "Gerhana Bulan Total",
+            "hijriah": "14 Syakban 1450 H",
+            "saros": 125,
+            "k_lunation": 358.5,
+            "cakupan_global": "Asia (termasuk seluruh Indonesia), Australia, Eropa, Afrika, Samudra Hindia & Pasifik Barat",
+            "vis_id": "TERAMATI PENUH DARI SELURUH INDONESIA (31 Des 2028 - 01 Jan 2029)",
+        },
     ]
+
     results = []
     for ev in events:
         k = ev["k_lunation"]
@@ -739,28 +791,18 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
         F1 = F - d2r(0.02665) * math.sin(Om)
         A1 = d2r(norm360(299.77 + 0.107408 * k - 0.009173 * T2))
 
-        if k % 1 == 0:
-            corr = (
-                -0.4075 * math.sin(Mp) + 0.1721 * E * math.sin(M)
-                + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
-                + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
-                - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
-                + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
-                - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
-                + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
-                - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Om)
-            )
-        else:
-            corr = (
-                -0.4065 * math.sin(Mp) + 0.1727 * E * math.sin(M)
-                + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
-                + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
-                - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
-                + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
-                - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
-                + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
-                - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Om)
-            )
+        c_m = -0.4075 if k % 1 == 0 else -0.4065
+        c_s = 0.1721 if k % 1 == 0 else 0.1727
+        corr = (
+            c_m * math.sin(Mp) + c_s * E * math.sin(M)
+            + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
+            + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
+            - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
+            + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
+            - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
+            + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
+            - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Om)
+        )
         jde_max = jde_mean + corr
         P = (
             0.2070 * E * math.sin(M) + 0.0024 * E * math.sin(2 * M)
@@ -779,6 +821,7 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             0.0059 + 0.0046 * E * math.cos(M) - 0.0182 * math.cos(Mp)
             + 0.0004 * math.cos(2 * Mp) - 0.0005 * math.cos(M + Mp)
         )
+        n_rate = 0.5458 + 0.0400 * math.cos(Mp)
 
         dt_sec = delta_t_mooncalc6(2028.5)
         jd_max_ut = jde_max - dt_sec / 86400.0
@@ -796,12 +839,13 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             _, _, _, _, az_dms = split_dms(hz["azi"], 1)
             return hz["alt"], alt_dms, az_dms
 
-        contacts = []
+        global_contacts = []
+        local_contacts = []
+
         if ev["kategori"] == "BULAN":
             mag_umbra = max(0.0, (1.0128 - u - abs(gamma)) / 0.5450)
             mag_penumbra = max(0.0, (1.5573 + u - abs(gamma)) / 0.5450)
             mag_val = mag_umbra
-            n_rate = 0.5458 + 0.0400 * math.cos(Mp)
 
             t_pen = math.sqrt(max(0.0, (1.5573 + u) ** 2 - gamma ** 2)) / n_rate
             t_umb = math.sqrt(max(0.0, (1.0128 - u) ** 2 - gamma ** 2)) / n_rate
@@ -810,6 +854,7 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             dur_pen = format_durasi_jam_menit(2 * t_pen)
             dur_umb = format_durasi_jam_menit(2 * t_umb)
             dur_tot = format_durasi_jam_menit(2 * t_tot)
+            koordinat_puncak = "-"
 
             phase_specs = [("P1 — Awal Penumbra", -t_pen), ("U1 — Awal Sebagian", -t_umb)]
             if t_tot > 0:
@@ -823,11 +868,23 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             for label_p, offset_h in phase_specs:
                 jd_p = jd_max_ut + offset_h / 24.0
                 dt_p_ut = jd_to_datetime(jd_p)
+                dt_p_wib = dt_p_ut + timedelta(hours=7)
+                dt_p_wita = dt_p_ut + timedelta(hours=8)
+                dt_p_wit = dt_p_ut + timedelta(hours=9)
                 dt_p_loc = dt_p_ut + timedelta(hours=tz_h)
+
+                global_contacts.append({
+                    "Fase": label_p,
+                    "Waktu_UT": dt_p_ut.strftime("%d/%m %H:%M:%S"),
+                    "Waktu_WIB": dt_p_wib.strftime("%d/%m %H:%M:%S"),
+                    "Waktu_WITA": dt_p_wita.strftime("%d/%m %H:%M:%S"),
+                    "Waktu_WIT": dt_p_wit.strftime("%d/%m %H:%M:%S"),
+                })
+
                 alt_deg, alt_dms, az_dms = _body_pos_at_jd(jd_p)
                 if alt_deg > -0.5:
                     visible_phases += 1
-                contacts.append({
+                local_contacts.append({
                     "Fase": label_p,
                     "Waktu_UT": dt_p_ut.strftime("%d/%m %H:%M:%S"),
                     "Waktu_Lokal": f"{dt_p_loc.strftime('%d/%m %H:%M:%S')} {zona_str}",
@@ -835,6 +892,7 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
                     "Azimut": az_dms,
                     "Status": "Di Atas Ufuk (Teramati)" if alt_deg > -0.5 else "Di Bawah Ufuk",
                 })
+
             if visible_phases == len(phase_specs):
                 status_markaz = f"TERAMATI PENUH DI {markaz.get('nama', 'Markaz').upper()}"
             elif visible_phases > 0:
@@ -842,30 +900,58 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             else:
                 status_markaz = f"TIDAK TERAMATI DI {markaz.get('nama', 'Markaz').upper()} (Bulan di bawah ufuk)"
         else:
-            mag_val = max(0.0, (1.5433 + u - abs(gamma)) / (0.5461 + 2.0 * u))
-            mag_penumbra = 0.0
-            dur_pen = "-"
-            dur_umb = "-"
-            dur_tot = "-"
-            phase_specs = [
-                ("C1 — Awal Gerhana Global", -2.35),
-                ("Max — Puncak Gerhana", 0.0),
-                ("C4 — Akhir Gerhana Global", 2.35),
-            ]
-            alt_max, _, _ = _body_pos_at_jd(jd_max_ut)
+            mag_val = (1.0 - abs(u)) if u > 0 else (1.0 + abs(u))
+            mag_penumbra = max(0.0, (1.5433 + u - abs(gamma)) / (0.5461 + 2.0 * u))
+
+            t_part = math.sqrt(max(0.0, (1.5433 + u) ** 2 - gamma ** 2)) / n_rate
+            r_cent = 0.9972 - abs(u)
+            t_cent = math.sqrt(max(0.0, r_cent ** 2 - gamma ** 2)) / n_rate if abs(gamma) < r_cent else 0.0
+
+            dur_pen = format_durasi_jam_menit(2 * t_part)
+            dur_umb = format_durasi_jam_menit(2 * t_cent)
+            dur_tot = dur_umb
+
+            s_max = sun_geocentric(jde_max)
+            gast_max = greenwich_apparent_sidereal_time(jd_max_ut)
+            ge_lat = r2d(math.asin(max(-1.0, min(1.0, math.sin(d2r(s_max["dec"])) * math.sqrt(max(0.0, 1.0 - gamma ** 2)) + math.cos(d2r(s_max["dec"])) * gamma))))
+            ge_lon = norm180(s_max["ra"] - gast_max)
+            koordinat_puncak = format_lat_lon_str(ge_lat, ge_lon)
+
+            phase_specs = [("P1 — Awal Sebagian Global", -t_part)]
+            if t_cent > 0:
+                phase_specs.append(("C1 — Awal Sentral Global", -t_cent))
+            phase_specs.append(("Max — Puncak Gerhana Global", 0.0))
+            if t_cent > 0:
+                phase_specs.append(("C2 — Akhir Sentral Global", t_cent))
+            phase_specs.append(("P4 — Akhir Sebagian Global", t_part))
+
             for label_p, offset_h in phase_specs:
                 jd_p = jd_max_ut + offset_h / 24.0
                 dt_p_ut = jd_to_datetime(jd_p)
+                dt_p_wib = dt_p_ut + timedelta(hours=7)
+                dt_p_wita = dt_p_ut + timedelta(hours=8)
+                dt_p_wit = dt_p_ut + timedelta(hours=9)
                 dt_p_loc = dt_p_ut + timedelta(hours=tz_h)
+
+                global_contacts.append({
+                    "Fase": label_p,
+                    "Waktu_UT": dt_p_ut.strftime("%d/%m %H:%M:%S"),
+                    "Waktu_WIB": dt_p_wib.strftime("%d/%m %H:%M:%S"),
+                    "Waktu_WITA": dt_p_wita.strftime("%d/%m %H:%M:%S"),
+                    "Waktu_WIT": dt_p_wit.strftime("%d/%m %H:%M:%S"),
+                })
+
                 alt_deg, alt_dms, az_dms = _body_pos_at_jd(jd_p)
-                contacts.append({
+                local_contacts.append({
                     "Fase": label_p,
                     "Waktu_UT": dt_p_ut.strftime("%d/%m %H:%M:%S"),
                     "Waktu_Lokal": f"{dt_p_loc.strftime('%d/%m %H:%M:%S')} {zona_str}",
                     "Tinggi": alt_dms,
                     "Azimut": az_dms,
-                    "Status": "Siang Hari (Cek Jalur)" if alt_deg > 0 else "Malam / Di Bawah Ufuk",
+                    "Status": "Matahari di Atas Ufuk" if alt_deg > 0 else "Malam / Di Bawah Ufuk",
                 })
+
+            alt_max, _, _ = _body_pos_at_jd(jd_max_ut)
             if ev["kode"] == "G-04" and lon_m >= 118.0 and alt_max > 0:
                 status_markaz = f"TERAMATI SEBAGIAN DI {markaz.get('nama', 'Markaz').upper()}"
             else:
@@ -893,6 +979,7 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             "Peristiwa": ev["jenis"],
             "Jenis_Gerhana": ev["jenis"],
             "Tanggal_Hijriah": ev["hijriah"],
+            "Saros": ev["saros"],
             "Hari": hari_wib,
             "Tanggal": tgl_wib_tanpa_hari,
             "Tanggal_WIB": tgl_wib_full,
@@ -907,8 +994,12 @@ def compute_eclipse_2028_all(markaz: dict = None) -> list:
             "Durasi_Totalitas": dur_tot,
             "Durasi_Umbra": dur_umb,
             "Durasi_Penumbra": dur_pen,
+            "Koordinat_Puncak": koordinat_puncak,
+            "Cakupan_Global": ev["cakupan_global"],
             "Status_Markaz": status_markaz,
-            "Kontak": contacts,
+            "Kontak_Global": global_contacts,
+            "Kontak_Lokal": local_contacts,
+            "Kontak": local_contacts,
             "Visibilitas": ev["vis_id"],
             "Visibilitas_Indonesia": ev["vis_id"],
             "Keterangan": ev["vis_id"],

@@ -51,7 +51,7 @@ mc6_opts = {
 }
 
 @st.cache_data(show_spinner="Menghitung MoonCalc 6.0 untuk 1448 H & 2028 M...")
-def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v6"):
+def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v7"):
     opts_dict = dict(opts_tuple)
     return eng.generate_mooncalc_kemenag_all(
         force_0_mdpl=lock_0,
@@ -60,7 +60,7 @@ def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cac
     )
 
 rows_1448, rows_2028, all_details = load_hilal_mooncalc_data(
-    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v6"
+    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v7"
 )
 
 def _style_worksheet_header(ws, header_row: int = 1, max_col: int = 1):
@@ -85,12 +85,76 @@ def _auto_fit_columns(ws):
                 max_len = len(val_str)
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 55)
 
+def build_hilal_excel_bytes(rows_list: list, details_list: list, is_1448: bool = False) -> bytes:
+    wb = openpyxl.Workbook()
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    ws_main = wb.active
+    ws_main.title = "Siap_Copas_1448H" if is_1448 else "Siap_Copas_2028M"
+
+    if is_1448:
+        headers = [
+            "NO", "BULAN HIJRIAH",
+            "SISTEM (Kolom C)", "HARI IJTIMAK (D)", "TANGGAL IJTIMAK (E)", "JAM IJTIMAK WIB (F)",
+            "MARKAZ TERENDAH (G)", "h_RENDAH D (H)", "h_RENDAH M (I)", "h_RENDAH S (J)",
+            "EL_TOPO_RENDAH D (K)", "EL_TOPO_RENDAH M (L)", "EL_TOPO_RENDAH S (M)",
+            "EL_GEO_RENDAH D (N)", "EL_GEO_RENDAH M (O)", "EL_GEO_RENDAH S (P)",
+            "MARKAZ TERTINGGI (Q)", "h_TINGGI D (R)", "h_TINGGI M (S)", "h_TINGGI S (T)",
+            "EL_TOPO_TINGGI D (U)", "EL_TOPO_TINGGI M (V)", "EL_TOPO_TINGGI S (W)",
+            "EL_GEO_TINGGI D (X)", "EL_GEO_TINGGI M (Y)", "EL_GEO_TINGGI S (Z)",
+            "HARI 1 BULAN (AA)", "TANGGAL 1 BULAN (AB)",
+        ]
+        cells_key = "Cells_26"
+    else:
+        headers = [
+            "NO", "BULAN HIJRIAH",
+            "SISTEM (Kolom C)", "HARI IJTIMAK (D)", "TANGGAL IJTIMAK (E)", "JAM IJTIMAK WIB (F)",
+            "TANGGAL 29 (G)",
+            "MARKAZ TERENDAH (H)", "h_RENDAH D (I)", "h_RENDAH M (J)", "h_RENDAH S (K)",
+            "EL_GEO_RENDAH D (L)", "EL_GEO_RENDAH M (M)", "EL_GEO_RENDAH S (N)",
+            "MARKAZ TERTINGGI (O)", "h_TINGGI D (P)", "h_TINGGI M (Q)", "h_TINGGI S (R)",
+            "EL_GEO_TINGGI D (S)", "EL_GEO_TINGGI M (T)", "EL_GEO_TINGGI S (U)",
+            "HARI 1 BULAN (V)", "TANGGAL 1 BULAN (W)",
+        ]
+        cells_key = "Cells_21"
+
+    ws_main.append(headers)
+    _style_worksheet_header(ws_main, 1, len(headers))
+
+    target_months = set()
+    for idx, r in enumerate(rows_list, 1):
+        b_name = r.get("Bulan_Kemenag", "-")
+        target_months.add(b_name)
+        row_vals = [idx, b_name] + list(r.get(cells_key, []))
+        ws_main.append(row_vals)
+        for c_i in range(1, len(headers) + 1):
+            ws_main.cell(row=idx + 1, column=c_i).border = border
+
+    _auto_fit_columns(ws_main)
+
+    # Sheet 2: Rincian 24 Titik Pesisir (0 mdpl) untuk bulan-bulan terkait
+    ws_det = wb.create_sheet(title="Rincian_24_Markaz")
+    filtered_det = [d for d in details_list if d.get("Bulan_Kemenag") in target_months]
+    if filtered_det:
+        det_headers = list(filtered_det[0].keys())
+        ws_det.append(det_headers)
+        _style_worksheet_header(ws_det, 1, len(det_headers))
+        for r_idx, d_row in enumerate(filtered_det, 2):
+            ws_det.append([d_row.get(k, "") for k in det_headers])
+            for c_i in range(1, len(det_headers) + 1):
+                ws_det.cell(row=r_idx, column=c_i).border = border
+        _auto_fit_columns(ws_det)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
 def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_name: str = "") -> bytes:
     wb = openpyxl.Workbook()
     thin = Side(style="thin", color="CBD5E1")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    # Sheet 1: Format 1-Baris Siap Copy-Paste ke Blanko Sheet 'Gerhana' Kemenag
     ws_kemenag = wb.active
     ws_kemenag.title = "Siap_Copas_Kemenag"
     headers_k = [
@@ -126,7 +190,6 @@ def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_
 
     _auto_fit_columns(ws_kemenag)
 
-    # Sheet 2: Rincian Fase Kontak Lengkap (Format Persis Global / Toposentris Lokal)
     ws_detail = wb.create_sheet(title="Rincian_Fase_Kontak")
     if mode == "GLOBAL":
         headers_d = [
@@ -231,7 +294,18 @@ tab_2028, tab_1448, tab_gerhana_global, tab_gerhana_lokal, tab_xlsx, tab_ref = s
 ])
 
 with tab_2028:
-    st.info("Klik ikon **Copy** di pojok kanan kotak kode bulan target, klik sel **Kolom D** (atau **Kolom C**) pada baris **`Moon Calc`** di sheet `2028`, lalu tekan **`Ctrl + V`**.")
+    top_2028_a, top_2028_b = st.columns([2.4, 1.6])
+    top_2028_a.info("Klik ikon **Copy** di pojok kanan kotak kode bulan target, klik sel **Kolom D** (atau **Kolom C**) pada baris **`Moon Calc`** di sheet `2028`, lalu tekan **`Ctrl + V`**.")
+    excel_2028_bytes = build_hilal_excel_bytes(rows_2028, all_details, is_1448=False)
+    top_2028_b.download_button(
+        label="⬇️ Download Excel Sheet '2028' (.xlsx)",
+        data=excel_2028_bytes,
+        file_name="MoonCalc_Rekap_2028_12_Bulan_Kemenag.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        use_container_width=True,
+    )
+
     tsv_key_21 = "TSV_21_From_C" if from_c else "TSV_21_From_D"
     for i, r in enumerate(rows_2028, 1):
         with st.container(border=True):
@@ -247,7 +321,18 @@ with tab_2028:
             st.code(r[tsv_key_21], language="text")
 
 with tab_1448:
-    st.info("Format khusus 26 kolom (memuat **Elongasi Toposentrik** lalu **Elongasi Geosentrik**, tanpa kolom Tanggal 29) sesuai sheet **`Rmdn,Sywl,Zul 1448`**.")
+    top_1448_a, top_1448_b = st.columns([2.4, 1.6])
+    top_1448_a.info("Format khusus 26 kolom (memuat **Elongasi Toposentrik** lalu **Elongasi Geosentrik**, tanpa kolom Tanggal 29) sesuai sheet **`Rmdn,Sywl,Zul 1448`**.")
+    excel_1448_bytes = build_hilal_excel_bytes(rows_1448, all_details, is_1448=True)
+    top_1448_b.download_button(
+        label="⬇️ Download Excel 'Rmdn,Sywl,Zul 1448' (.xlsx)",
+        data=excel_1448_bytes,
+        file_name="MoonCalc_Rekap_Rmdn_Sywl_Zul_1448H_Kemenag.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        use_container_width=True,
+    )
+
     tsv_key_26 = "TSV_26_From_C" if from_c else "TSV_26_From_D"
     for i, r in enumerate(rows_1448, 1):
         with st.container(border=True):

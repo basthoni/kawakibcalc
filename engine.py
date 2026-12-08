@@ -1,6 +1,6 @@
 import io
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import openpyxl
 
 # ==============================================================================
@@ -52,7 +52,7 @@ BULAN_ID = [
 ]
 
 SEED_2027_TO_2028 = {
-    "hijri_month_idx": 6,       # 29 Rajab 1448 H = 07 Jan 2027
+    "hijri_month_idx": 6,  # 29 Rajab 1448 H = 07 Jan 2027
     "hijri_year": 1448,
     "seed_tgl_29": datetime(2027, 1, 7),
 }
@@ -74,6 +74,13 @@ MC6_DEFAULT_OPTIONS = {
     "pressure_mb": 1010.0,
 }
 
+def _ensure_datetime(dt_obj) -> datetime:
+    if isinstance(dt_obj, datetime):
+        return dt_obj
+    if isinstance(dt_obj, date):
+        return datetime(dt_obj.year, dt_obj.month, dt_obj.day)
+    return datetime.fromisoformat(str(dt_obj))
+
 def d2r(d: float) -> float:
     return d * math.pi / 180.0
 
@@ -88,10 +95,12 @@ def norm180(d: float) -> float:
     x = norm360(d)
     return x - 360.0 if x > 180.0 else x
 
-def format_tanggal_id(dt: datetime) -> str:
+def format_tanggal_id(dt) -> str:
+    dt = _ensure_datetime(dt)
     return f"{HARI_ID[dt.weekday()]}, {dt.day:02d} {BULAN_ID[dt.month]} {dt.year}"
 
-def format_tanggal_tanpa_hari(dt: datetime) -> str:
+def format_tanggal_tanpa_hari(dt) -> str:
+    dt = _ensure_datetime(dt)
     return f"{dt.day:02d} {BULAN_ID[dt.month]} {dt.year}"
 
 def split_dms(deg_val: float, sec_decimals: int = 2):
@@ -347,6 +356,20 @@ def find_conjunction_jde(jde_approx: float) -> float:
         jde -= diff / 12.190749
     return jde
 
+def _find_conjunction_near_date(dt_ref):
+    dt_ref = _ensure_datetime(dt_ref)
+    jd_noon = gregorian_to_jd(dt_ref.year, dt_ref.month, dt_ref.day + 0.5)
+    k_est = round((jd_noon - 2451550.09765) / SYNODIC_MONTH_DAYS)
+    jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * k_est)
+    if jde_conj > jd_noon + 14.0:
+        jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * (k_est - 1))
+    elif jde_conj < jd_noon - 14.0:
+        jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * (k_est + 1))
+    dt_sec = delta_t_mooncalc6(dt_ref.year + (dt_ref.month - 0.5) / 12.0)
+    jd_conj_ut = jde_conj - dt_sec / 86400.0
+    dt_conj_wib = jd_to_datetime(jd_conj_ut) + timedelta(hours=7)
+    return jde_conj, jd_conj_ut, dt_conj_wib
+
 def find_sunset_jd_ut(year, month, day, lat_deg, lon_deg, tz_hours, elev_m=0.0,
                       apparent=True, topocentric=True, temp_c=25.0, pressure_mb=1010.0) -> float:
     # Terkunci pada jendela sore lokal (15:30 - 20:30 waktu lokal) agar tidak pernah melompat hari/sunrise
@@ -420,8 +443,11 @@ def evaluate_yallop_q(arcv_yallop: float, width_arcmin: float) -> dict:
         return {"q": q, "zone": "E", "visible": False, "label": "E: Not visible"}
     return {"q": q, "zone": "F", "visible": False, "label": "F: Outside Danjon limit"}
 
-def compute_mooncalc6_point(pt: dict, obs_date: datetime, jde_conj: float,
+def compute_mooncalc6_point(pt: dict, obs_date, jde_conj: float = None,
                             force_0_mdpl: bool = True, options: dict = None) -> dict:
+    obs_date = _ensure_datetime(obs_date)
+    if jde_conj is None:
+        jde_conj, _, _ = _find_conjunction_near_date(obs_date)
     opt = dict(MC6_DEFAULT_OPTIONS)
     if options:
         opt.update(options)
@@ -503,19 +529,6 @@ def compute_mooncalc6_point(pt: dict, obs_date: datetime, jde_conj: float,
 # ==============================================================================
 # 3. REKAP BERANTAI MOONCALC 6.0 (1448 H & 2028 M) SIAP COPAS BLANKO KEMENAG
 # ==============================================================================
-def _find_conjunction_near_date(dt_ref: datetime):
-    jd_noon = gregorian_to_jd(dt_ref.year, dt_ref.month, dt_ref.day + 0.5)
-    k_est = round((jd_noon - 2451550.09765) / SYNODIC_MONTH_DAYS)
-    jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * k_est)
-    if jde_conj > jd_noon + 14.0:
-        jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * (k_est - 1))
-    elif jde_conj < jd_noon - 14.0:
-        jde_conj = find_conjunction_jde(2451550.09765 + SYNODIC_MONTH_DAYS * (k_est + 1))
-    dt_sec = delta_t_mooncalc6(dt_ref.year + (dt_ref.month - 0.5) / 12.0)
-    jd_conj_ut = jde_conj - dt_sec / 86400.0
-    dt_conj_wib = jd_to_datetime(jd_conj_ut) + timedelta(hours=7)
-    return jde_conj, jd_conj_ut, dt_conj_wib
-
 def generate_mooncalc_kemenag_all(
     points_list: list = None,
     force_0_mdpl: bool = True,
@@ -678,6 +691,9 @@ def fill_kemenag_template_excel(
     wb.save(out)
     return out.getvalue()
 
+export_kemenag_excel = fill_kemenag_template_excel
+generate_kemenag_excel = fill_kemenag_template_excel
+
 # ==============================================================================
 # 5. HISAB GERHANA MATAHARI & BULAN 2028 M (BESSELIAN / MEEUS CH. 54)
 # ==============================================================================
@@ -770,3 +786,6 @@ def compute_eclipse_2028_all() -> list:
             "Visibilitas_Indonesia": ev["vis_id"],
         })
     return results
+
+def generate_eclipses_2028_mooncalc(*args, **kwargs) -> list:
+    return compute_eclipse_2028_all()

@@ -55,7 +55,6 @@ BULAN_ID = [
 SEED_2027_TO_2028 = {
     "hijri_month_idx": 6,       # Rajab
     "hijri_year": 1448,
-    "prev_tgl_29": datetime(2026, 12, 9),
     "seed_tgl_29": datetime(2027, 1, 7),
 }
 
@@ -182,9 +181,11 @@ def sun_geocentric(jde: float) -> dict:
     M = norm360(357.52910 + 35999.05030 * T - 0.0001559 * T * T - 0.00000048 * T * T * T)
     e = 0.016708617 - 0.000042037 * T - 0.0000001236 * T * T
     Mr = d2r(M)
-    C = ((1.914600 - 0.004817 * T - 0.000014 * T * T) * math.sin(Mr)
-         + (0.019993 - 0.000101 * T) * math.sin(2 * Mr)
-         + 0.000290 * math.sin(3 * Mr))
+    C = (
+        (1.914600 - 0.004817 * T - 0.000014 * T * T) * math.sin(Mr)
+        + (0.019993 - 0.000101 * T) * math.sin(2 * Mr)
+        + 0.000290 * math.sin(3 * Mr)
+    )
     true_lon = norm360(L0 + C)
     nu = norm360(M + C)
     R_au = (1.000001018 * (1.0 - e * e)) / (1.0 + e * math.cos(d2r(nu)))
@@ -259,8 +260,10 @@ def moon_geocentric(jde: float) -> dict:
         arg = d2r(d * D + m * M + mp * Mp + f * F)
         ef = 1.0 if abs(m) == 0 else (E if abs(m) == 1 else E * E)
         sum_b += cb * ef * math.sin(arg)
-    sum_b += (-2235 * math.sin(d2r(Lp)) + 382 * math.sin(d2r(A3)) + 175 * math.sin(d2r(A1 - F))
-              + 175 * math.sin(d2r(A1 + F)) + 127 * math.sin(d2r(Lp - Mp)) - 115 * math.sin(d2r(Lp + Mp)))
+    sum_b += (
+        -2235 * math.sin(d2r(Lp)) + 382 * math.sin(d2r(A3)) + 175 * math.sin(d2r(A1 - F))
+        + 175 * math.sin(d2r(A1 + F)) + 127 * math.sin(d2r(Lp - Mp)) - 115 * math.sin(d2r(Lp + Mp))
+    )
 
     omega = norm360(125.04452 - 1934.136261 * T)
     dpsi = (-17.20 * math.sin(d2r(omega)) - 1.32 * math.sin(d2r(2 * norm360(280.4665 + 36000.7698 * T)))) / 3600.0
@@ -440,12 +443,16 @@ def compute_mooncalc6_point(pt: dict, obs_date: datetime, jde_conj: float,
 
     s_geo = sun_geocentric(jde_ss)
     m_geo = moon_geocentric(jde_ss)
-    s_hz = equ_to_horiz_topo(s_geo["ra"], s_geo["dec"], s_geo["hp_deg"], s_geo["sd_deg"],
-                             jd_ss, pt["lat"], pt["lon"], elev, opt["topocentric"], opt["refraction"],
-                             opt["temperature_c"], opt["pressure_mb"])
-    m_hz = equ_to_horiz_topo(m_geo["ra"], m_geo["dec"], m_geo["hp_deg"], m_geo["sd_deg"],
-                             jd_ss, pt["lat"], pt["lon"], elev, opt["topocentric"], opt["refraction"],
-                             opt["temperature_c"], opt["pressure_mb"])
+    s_hz = equ_to_horiz_topo(
+        s_geo["ra"], s_geo["dec"], s_geo["hp_deg"], s_geo["sd_deg"],
+        jd_ss, pt["lat"], pt["lon"], elev, opt["topocentric"], opt["refraction"],
+        opt["temperature_c"], opt["pressure_mb"],
+    )
+    m_hz = equ_to_horiz_topo(
+        m_geo["ra"], m_geo["dec"], m_geo["hp_deg"], m_geo["sd_deg"],
+        jd_ss, pt["lat"], pt["lon"], elev, opt["topocentric"], opt["refraction"],
+        opt["temperature_c"], opt["pressure_mb"],
+    )
 
     # Best Time untuk Yallop q-value
     jde_bt = jd_bt + dt_sec / 86400.0
@@ -463,9 +470,9 @@ def compute_mooncalc6_point(pt: dict, obs_date: datetime, jde_conj: float,
     mabims_ok = after_ijtimak and (m_hz["alt"] >= 3.0) and (elong_geo >= 6.4)
     dt_ss_loc = jd_to_datetime(jd_ss) + timedelta(hours=tz_h)
 
-    _, hm_d, hm_m, hm_s, hm_dms = split_dms(m_hz["alt"])
-    _, eg_d, eg_m, eg_s, eg_dms = split_dms(elong_geo)
-    _, et_d, et_m, et_s, et_dms = split_dms(elong_topo)
+    _, _, _, _, hm_dms = split_dms(m_hz["alt"])
+    _, _, _, _, eg_dms = split_dms(elong_geo)
+    _, _, _, _, et_dms = split_dms(elong_topo)
 
     return {
         "Kode": pt.get("kode", "CUSTOM"),
@@ -612,50 +619,50 @@ def generate_mooncalc_kemenag_all(
     return rows_1448, rows_2028, all_details
 
 # ==============================================================================
-# 4. PERHITUNGAN 4 GERHANA TAHUN 2028 M (BESSELIAN / MEEUS CH. 52)
+# 4. PERHITUNGAN 5 GERHANA TAHUN 2028 M (BESSELIAN / MEEUS CH. 54)
 # ==============================================================================
 def _besselian_eclipse_details(k: float, is_solar: bool) -> dict:
     T = k / 1236.85
     T2, T3, T4 = T * T, T ** 3, T ** 4
     JDE = 2451550.09766 + 29.530588861 * k + 0.00015437 * T2 - 0.000000150 * T3 + 0.00000000073 * T4
     E = 1.0 - 0.002516 * T - 0.0000074 * T2
-    E2 = E * E
     M = d2r(norm360(2.5534 + 29.10535670 * k - 0.0000014 * T2 - 0.00000011 * T3))
     Mp = d2r(norm360(201.5643 + 385.81693528 * k + 0.0107582 * T2 + 0.00001238 * T3 - 0.000000058 * T4))
-    F = d2r(norm360(160.7108 + 390.67050284 * k - 0.0016118 * T2 - 0.00000227 * T3 + 0.000000011 * T4))
+    F_deg = norm360(160.7108 + 390.67050284 * k - 0.0016118 * T2 - 0.00000227 * T3 + 0.000000011 * T4)
     Omega = d2r(norm360(124.7746 - 1.56375588 * k + 0.0020672 * T2 + 0.00000215 * T3))
 
-    F1 = F - 0.02665 * math.sin(Omega)
+    # KOREKSI: 0.02665 dalam satuan derajat (Meeus Ch. 54, Eq. 54.3), harus dikonversi ke radian!
+    F1 = d2r(F_deg - 0.02665 * math.sin(Omega))
     A1 = d2r(norm360(299.77 + 0.107408 * k - 0.009173 * T2))
 
-    if is_solar:
-        JDE_max = (JDE - 0.4075 * math.sin(Mp) + 0.1721 * E * math.sin(M)
-                   + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
-                   + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
-                   - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
-                   + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
-                   - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
-                   + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
-                   - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Omega))
-    else:
-        JDE_max = (JDE - 0.4065 * math.sin(Mp) + 0.1727 * E * math.sin(M)
-                   + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
-                   + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
-                   - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
-                   + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
-                   - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
-                   + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
-                   - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Omega))
+    c_mp = -0.4075 if is_solar else -0.4065
+    c_m = 0.1721 if is_solar else 0.1727
+    JDE_max = (
+        JDE + c_mp * math.sin(Mp) + c_m * E * math.sin(M)
+        + 0.0161 * math.sin(2 * Mp) - 0.0097 * math.sin(2 * F1)
+        + 0.0073 * E * math.sin(Mp - M) - 0.0050 * E * math.sin(Mp + M)
+        - 0.0023 * math.sin(Mp - 2 * F1) + 0.0021 * E * math.sin(2 * M)
+        + 0.0012 * math.sin(Mp + 2 * F1) + 0.0006 * E * math.sin(2 * Mp + M)
+        - 0.0004 * math.sin(3 * Mp) - 0.0003 * E * math.sin(M + 2 * F1)
+        + 0.0003 * math.sin(A1) - 0.0002 * E * math.sin(M - 2 * F1)
+        - 0.0002 * E * math.sin(2 * Mp - M) - 0.0002 * math.sin(Omega)
+    )
 
-    P = (0.2070 * E * math.sin(M) + 0.0024 * E * math.sin(2 * M) - 0.0392 * math.sin(Mp)
-         + 0.0116 * math.sin(2 * Mp) - 0.0073 * E * math.sin(Mp + M)
-         + 0.0067 * E * math.sin(Mp - M) + 0.0118 * math.sin(2 * F1))
-    Q = (5.2207 - 0.0048 * E * math.cos(M) + 0.0020 * E * math.cos(2 * M)
-         - 0.3299 * math.cos(Mp) - 0.0060 * E * math.cos(Mp + M) + 0.0041 * E * math.cos(Mp - M))
+    P = (
+        0.2070 * E * math.sin(M) + 0.0024 * E * math.sin(2 * M) - 0.0392 * math.sin(Mp)
+        + 0.0116 * math.sin(2 * Mp) - 0.0073 * E * math.sin(Mp + M)
+        + 0.0067 * E * math.sin(Mp - M) + 0.0118 * math.sin(2 * F1)
+    )
+    Q = (
+        5.2207 - 0.0048 * E * math.cos(M) + 0.0020 * E * math.cos(2 * M)
+        - 0.3299 * math.cos(Mp) - 0.0060 * E * math.cos(Mp + M) + 0.0041 * E * math.cos(Mp - M)
+    )
     W = abs(math.cos(F1))
     gamma = (P * math.cos(F1) + Q * math.sin(F1)) * (1.0 - 0.0048 * W)
-    u = (0.0059 + 0.0046 * E * math.cos(M) - 0.0182 * math.cos(Mp)
-         + 0.0004 * math.cos(2 * Mp) - 0.0005 * math.cos(M + Mp))
+    u = (
+        0.0059 + 0.0046 * E * math.cos(M) - 0.0182 * math.cos(Mp)
+        + 0.0004 * math.cos(2 * Mp) - 0.0005 * math.cos(M + Mp)
+    )
 
     yr_est = 2000.0 + (JDE_max - 2451545.0) / 365.25
     jd_max_ut = JDE_max - delta_t_mooncalc6(yr_est) / 86400.0
@@ -689,12 +696,13 @@ def _besselian_eclipse_details(k: float, is_solar: bool) -> dict:
         }
 
 def generate_eclipses_2028_mooncalc() -> list:
-    """4 Gerhana Tahun 2028 M (lunasi k=347, 347.5, 353, 353.5)."""
+    """5 Gerhana Tahun 2028 M (lunasi k=346.5, 347.0, 352.5, 353.0, 358.5)."""
     events = [
-        ("1. Gerhana Matahari Cincin (26 Januari 2028)", 347.0, True),
-        ("2. Gerhana Bulan Sebagian (06 Juli 2028)", 352.5, False),
-        ("3. Gerhana Matahari Total (22 Juli 2028)", 353.0, True),
-        ("4. Gerhana Bulan Total (31 Desember 2028 - 01 Januari 2029)", 358.5, False),
+        ("1. Gerhana Bulan Sebagian (12 Januari 2028)", 346.5, False),
+        ("2. Gerhana Matahari Cincin (26 Januari 2028)", 347.0, True),
+        ("3. Gerhana Bulan Sebagian (06-07 Juli 2028)", 352.5, False),
+        ("4. Gerhana Matahari Total (22 Juli 2028)", 353.0, True),
+        ("5. Gerhana Bulan Total (31 Desember 2028 - 01 Januari 2029)", 358.5, False),
     ]
     out = []
     for title, k_val, is_sol in events:

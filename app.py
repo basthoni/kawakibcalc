@@ -1,5 +1,7 @@
+import io
 import streamlit as st
 import pandas as pd
+import openpyxl
 import engine as eng
 
 st.set_page_config(
@@ -48,7 +50,7 @@ mc6_opts = {
 }
 
 @st.cache_data(show_spinner="Menghitung MoonCalc 6.0 untuk 1448 H, 2028 M, & Gerhana 2028...")
-def load_all_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool):
+def load_all_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v3"):
     opts_dict = dict(opts_tuple)
     r1448, r2028, details = eng.generate_mooncalc_kemenag_all(
         force_0_mdpl=lock_0,
@@ -59,8 +61,48 @@ def load_all_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool):
     return r1448, r2028, details, eclipses
 
 rows_1448, rows_2028, all_details, eclipses_2028 = load_all_mooncalc_data(
-    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols
+    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v3"
 )
+
+def _write_cell_safe(ws, row: int, col: int, value):
+    for m_range in ws.merged_cells.ranges:
+        if m_range.min_row <= row <= m_range.max_row and m_range.min_col <= col <= m_range.max_col:
+            ws.cell(row=m_range.min_row, column=m_range.min_col).value = value
+            return
+    ws.cell(row=row, column=col).value = value
+
+def build_filled_blanko_xlsx(template_bytes: bytes, eclipses_list: list) -> bytes:
+    base_bytes = eng.fill_kemenag_template_excel(
+        template_bytes=template_bytes,
+        force_0_mdpl=force_0_mdpl,
+        options=mc6_opts,
+        with_dms_symbols=with_symbols,
+    )
+    wb = openpyxl.load_workbook(io.BytesIO(base_bytes))
+    for sname in wb.sheetnames:
+        if "gerhana" in sname.lower():
+            ws = wb[sname]
+            ecl_idx = 0
+            for r_idx in range(1, ws.max_row + 1):
+                val_c = ws.cell(row=r_idx, column=3).value
+                if isinstance(val_c, str) and "moon" in val_c.lower() and "calc" in val_c.lower():
+                    if ecl_idx < len(eclipses_list):
+                        g_item = eclipses_list[ecl_idx]
+                        cells_g = g_item.get("Cells", [
+                            "Moon Calc",
+                            g_item.get("Hari", ""),
+                            g_item.get("Tanggal", ""),
+                            g_item.get("Puncak_Gerhana") or g_item.get("Puncak_WIB", ""),
+                            g_item.get("Gamma", ""),
+                            g_item.get("Magnitudo", ""),
+                            g_item.get("Visibilitas") or g_item.get("Visibilitas_Indonesia", ""),
+                        ])
+                        for offset, cell_val in enumerate(cells_g):
+                            _write_cell_safe(ws, r_idx, 3 + offset, cell_val)
+                        ecl_idx += 1
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
 
 tab_2028, tab_1448, tab_gerhana, tab_xlsx, tab_ref = st.tabs([
     "📅 Sheet '2028' (12 Bulan)",
@@ -106,15 +148,30 @@ with tab_gerhana:
     st.info("Salin masing-masing baris ke sheet **`Gerhana`** pada baris **`Moon Calc`**.")
     tsv_key_g = "TSV_From_C" if from_c else "TSV_From_D"
     for g in eclipses_2028:
+        peristiwa = g.get("Peristiwa") or g.get("Jenis_Gerhana", "-")
+        tgl_wib = g.get("Tanggal_WIB", "-")
+        puncak = g.get("Puncak_Gerhana") or g.get("Puncak_WIB", "-")
+        mag = g.get("Magnitudo", "-")
+        vis = g.get("Visibilitas") or g.get("Visibilitas_Indonesia", "-")
+        tsv_line = g.get(tsv_key_g) or "\t".join([
+            "Moon Calc",
+            str(g.get("Hari", "")),
+            str(g.get("Tanggal", "")),
+            str(puncak),
+            str(g.get("Gamma", "")),
+            str(mag),
+            str(vis),
+        ][0 if from_c else 1:])
         with st.container(border=True):
-            st.markdown(f"**{g['Peristiwa']}** — Puncak: `{g['Puncak_Gerhana']}` | Magnitudo: `{g['Magnitudo']}`")
-            st.code(g[tsv_key_g], language="text")
+            st.markdown(f"**{peristiwa}** ({tgl_wib}) — Puncak: `{puncak}` | Magnitudo: `{mag}`")
+            st.caption(vis)
+            st.code(tsv_line, language="text")
 
 with tab_xlsx:
     st.subheader("Isi Otomatis Seluruh Sheet pada File Blanko Kemenag (.xlsx)")
     up = st.file_uploader("Unggah file `16.18 - Rekap Hasil Sinkronisasi 2026.xlsx`:", type=["xlsx"])
     if up is not None:
-        out_bytes = eng.fill_kemenag_blanko_xlsx(up.getvalue(), rows_1448, rows_2028, eclipses_2028)
+        out_bytes = build_filled_blanko_xlsx(up.getvalue(), eclipses_2028)
         st.success("Selesai! Seluruh baris 'Moon Calc' di sheet '2028', 'Rmdn,Sywl,Zul 1448', dan 'Gerhana' telah terisi.")
         st.download_button(
             label="⬇️ Unduh File Blanko Kemenag Terisi MoonCalc (.xlsx)",

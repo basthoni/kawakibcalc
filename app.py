@@ -1,6 +1,8 @@
 import io
 import streamlit as st
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 import engine as eng
@@ -14,10 +16,24 @@ st.set_page_config(
 st.title("🌙 MoonCalc 6.0 — Sinkronisasi Hisab Kalender Hijriah Kemenag RI")
 st.caption(
     "Tugas Pembahas No. 20 (M. Basthoni) • Algoritma Klasik Moon Calculator v6.0 (Dr. Monzur Ahmed, Oct 2001) • "
-    "Siap Copy-Paste 1-Klik ke Blanko Resmi Kemenag"
+    "Sistem Multi-Tahun Otomatis (2025–2040 M) & Peta Visibilitas Hilal"
 )
 
 with st.sidebar:
+    st.header("🗓️ Tahun Sinkronisasi")
+    selected_masehi = st.selectbox(
+        "Tahun Masehi (Sheet Tahunan & Gerhana):",
+        options=list(range(2025, 2041)),
+        index=3,  # Default: 2028
+    )
+    default_hijri_idx = min(max((selected_masehi - 2025) + 1446 - 1446, 0), 16)
+    selected_hijri = st.selectbox(
+        "Tahun Hijriah (Format 26 Kolom):",
+        options=list(range(1446, 1463)),
+        index=default_hijri_idx,
+    )
+
+    st.divider()
     st.header("⚙️ Pengaturan Copy-Paste")
     start_col = st.radio(
         "Sel Awal Paste di Excel / Sheets:",
@@ -43,25 +59,44 @@ with st.sidebar:
     temp_c = st.number_input("Suhu Udara (°C)", value=25.0, step=1.0)
     pressure_mb = st.number_input("Tekanan Udara (mb)", value=1010.0, step=5.0)
 
+    dt_mode_label = st.selectbox(
+        "Model ΔT (TT - UT):",
+        options=["MoonCalc 6.0 Klasik (Polinomial 2001)", "Kalibrasi Manual / IERS (Detik)"],
+        index=0,
+    )
+    dt_mode = "CUSTOM" if dt_mode_label.startswith("Kalibrasi") else "MC6"
+    dt_custom = 69.5
+    if dt_mode == "CUSTOM":
+        dt_custom = st.number_input("Nilai ΔT (detik):", value=69.5, step=0.5)
+
 mc6_opts = {
     "refraction": refraction,
     "apparent_sunset": apparent_sunset,
     "temperature_c": float(temp_c),
     "pressure_mb": float(pressure_mb),
+    "delta_t_mode": dt_mode,
+    "delta_t_custom": float(dt_custom),
 }
 
-@st.cache_data(show_spinner="Menghitung MoonCalc 6.0 untuk 1448 H & 2028 M...")
-def load_hilal_mooncalc_data(lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v7"):
+@st.cache_data(show_spinner="Menghitung MoonCalc 6.0 Multi-Tahun...")
+def load_multiyear_mooncalc(start_y: int, end_y: int, lock_0: bool, opts_tuple: tuple, symbols: bool, cache_ver: str = "v10"):
     opts_dict = dict(opts_tuple)
-    return eng.generate_mooncalc_kemenag_all(
+    return eng.generate_mooncalc_range(
+        start_masehi_year=start_y,
+        end_masehi_year=end_y,
         force_0_mdpl=lock_0,
         options=opts_dict,
         with_dms_symbols=symbols,
     )
 
-rows_1448, rows_2028, all_details = load_hilal_mooncalc_data(
-    force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v7"
+min_scan_y = min(selected_masehi, selected_hijri + 578) - 1
+max_scan_y = max(selected_masehi, selected_hijri + 579) + 1
+all_records, all_details = load_multiyear_mooncalc(
+    min_scan_y, max_scan_y, force_0_mdpl, tuple(sorted(mc6_opts.items())), with_symbols, "v10"
 )
+
+rows_masehi = [r for r in all_records if r["Masehi_Year"] == selected_masehi]
+rows_hijri_all = [r for r in all_records if r["Hijri_Year"] == selected_hijri]
 
 def _style_worksheet_header(ws, header_row: int = 1, max_col: int = 1):
     fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
@@ -85,15 +120,15 @@ def _auto_fit_columns(ws):
                 max_len = len(val_str)
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 55)
 
-def build_hilal_excel_bytes(rows_list: list, details_list: list, is_1448: bool = False) -> bytes:
+def build_hilal_excel_bytes(rows_list: list, details_list: list, sheet_label: str, is_26_col: bool = False) -> bytes:
     wb = openpyxl.Workbook()
     thin = Side(style="thin", color="CBD5E1")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
     ws_main = wb.active
-    ws_main.title = "Siap_Copas_1448H" if is_1448 else "Siap_Copas_2028M"
+    ws_main.title = sheet_label[:31]
 
-    if is_1448:
+    if is_26_col:
         headers = [
             "NO", "BULAN HIJRIAH",
             "SISTEM (Kolom C)", "HARI IJTIMAK (D)", "TANGGAL IJTIMAK (E)", "JAM IJTIMAK WIB (F)",
@@ -133,7 +168,6 @@ def build_hilal_excel_bytes(rows_list: list, details_list: list, is_1448: bool =
 
     _auto_fit_columns(ws_main)
 
-    # Sheet 2: Rincian 24 Titik Pesisir (0 mdpl) untuk bulan-bulan terkait
     ws_det = wb.create_sheet(title="Rincian_24_Markaz")
     filtered_det = [d for d in details_list if d.get("Bulan_Kemenag") in target_months]
     if filtered_det:
@@ -150,6 +184,86 @@ def build_hilal_excel_bytes(rows_list: list, details_list: list, is_1448: bool =
     wb.save(out)
     return out.getvalue()
 
+def build_markaz_excel_bytes(details_list: list, selected_bulan: str = "") -> bytes:
+    wb = openpyxl.Workbook()
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    ws_all = wb.active
+    ws_all.title = "Semua_Bulan_24_Markaz"
+    if details_list:
+        headers_all = list(details_list[0].keys())
+        ws_all.append(headers_all)
+        _style_worksheet_header(ws_all, 1, len(headers_all))
+        for r_idx, row_d in enumerate(details_list, 2):
+            ws_all.append([row_d.get(k, "") for k in headers_all])
+            for c_i in range(1, len(headers_all) + 1):
+                ws_all.cell(row=r_idx, column=c_i).border = border
+        _auto_fit_columns(ws_all)
+
+    if selected_bulan:
+        ws_sel = wb.create_sheet(title="Bulan_Terpilih")
+        sel_rows = [d for d in details_list if d.get("Bulan_Kemenag") == selected_bulan]
+        if sel_rows:
+            headers_sel = list(sel_rows[0].keys())
+            ws_sel.append(headers_sel)
+            _style_worksheet_header(ws_sel, 1, len(headers_sel))
+            for r_idx, row_d in enumerate(sel_rows, 2):
+                ws_sel.append([row_d.get(k, "") for k in headers_sel])
+                for c_i in range(1, len(headers_sel) + 1):
+                    ws_sel.cell(row=r_idx, column=c_i).border = border
+            _auto_fit_columns(ws_sel)
+
+    ws_pts = wb.create_sheet(title="Profil_24_Titik_Pesisir")
+    pts_headers = ["Kode", "Nama Markaz Pesisir", "Provinsi", "Lintang (°)", "Bujur (°)", "Elevasi (mdpl)", "UTC Offset", "Zona Waktu"]
+    ws_pts.append(pts_headers)
+    _style_worksheet_header(ws_pts, 1, len(pts_headers))
+    for r_idx, pt in enumerate(eng.COASTAL_POINTS_0MDPL, 2):
+        ws_pts.append([
+            pt.get("kode", ""), pt.get("nama", ""), pt.get("prov", ""),
+            pt.get("lat", 0.0), pt.get("lon", 0.0), pt.get("elev", 0.0),
+            pt.get("tz", 7), pt.get("zona", "WIB"),
+        ])
+        for c_i in range(1, len(pts_headers) + 1):
+            ws_pts.cell(row=r_idx, column=c_i).border = border
+    _auto_fit_columns(ws_pts)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+def build_visibility_excel_bytes(grid_df: pd.DataFrame, markaz_df: pd.DataFrame, title_info: str) -> bytes:
+    wb = openpyxl.Workbook()
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    ws1 = wb.active
+    ws1.title = "Evaluasi_24_Markaz_RI"
+    if not markaz_df.empty:
+        h1 = list(markaz_df.columns)
+        ws1.append(h1)
+        _style_worksheet_header(ws1, 1, len(h1))
+        for r_idx, row_vals in enumerate(markaz_df.itertuples(index=False), 2):
+            ws1.append(list(row_vals))
+            for c_i in range(1, len(h1) + 1):
+                ws1.cell(row=r_idx, column=c_i).border = border
+        _auto_fit_columns(ws1)
+
+    ws2 = wb.create_sheet(title="Grid_Peta_Visibilitas")
+    if not grid_df.empty:
+        h2 = list(grid_df.columns)
+        ws2.append(h2)
+        _style_worksheet_header(ws2, 1, len(h2))
+        for r_idx, row_vals in enumerate(grid_df.itertuples(index=False), 2):
+            ws2.append(list(row_vals))
+            for c_i in range(1, len(h2) + 1):
+                ws2.cell(row=r_idx, column=c_i).border = border
+        _auto_fit_columns(ws2)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
 def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_name: str = "") -> bytes:
     wb = openpyxl.Workbook()
     thin = Side(style="thin", color="CBD5E1")
@@ -158,15 +272,8 @@ def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_
     ws_kemenag = wb.active
     ws_kemenag.title = "Siap_Copas_Kemenag"
     headers_k = [
-        "NO",
-        "PERISTIWA GERHANA",
-        "SISTEM (Kolom C)",
-        "HARI (Kolom D)",
-        "TANGGAL (Kolom E)",
-        "PUNCAK GERHANA (Kolom F)",
-        "GAMMA (Kolom G)",
-        "MAGNITUDO (Kolom H)",
-        "VISIBILITAS / KETERANGAN (Kolom I)",
+        "NO", "PERISTIWA GERHANA", "SISTEM (Kolom C)", "HARI (Kolom D)", "TANGGAL (Kolom E)",
+        "PUNCAK GERHANA (Kolom F)", "GAMMA (Kolom G)", "MAGNITUDO (Kolom H)", "VISIBILITAS / KETERANGAN (Kolom I)",
     ]
     ws_kemenag.append(headers_k)
     _style_worksheet_header(ws_kemenag, 1, len(headers_k))
@@ -174,15 +281,8 @@ def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_
     for idx, g in enumerate(eclipses_list, 1):
         ket_val = g.get("Visibilitas", "-") if mode == "GLOBAL" else g.get("Status_Markaz", "-")
         row_vals = [
-            idx,
-            g.get("Peristiwa", "-"),
-            "Moon Calc",
-            g.get("Hari", "-"),
-            g.get("Tanggal", "-"),
-            g.get("Puncak_WIB", "-"),
-            g.get("Gamma", "-"),
-            g.get("Magnitudo", "-"),
-            ket_val,
+            idx, g.get("Peristiwa", "-"), "Moon Calc", g.get("Hari", "-"), g.get("Tanggal", "-"),
+            g.get("Puncak_WIB", "-"), g.get("Gamma", "-"), g.get("Magnitudo", "-"), ket_val,
         ]
         ws_kemenag.append(row_vals)
         for c_i in range(1, len(headers_k) + 1):
@@ -211,34 +311,18 @@ def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_
         for k_row in kontak_list:
             if mode == "GLOBAL":
                 vals = [
-                    g.get("Kode", "-"),
-                    g.get("Peristiwa", "-"),
-                    g.get("Tanggal_WIB", "-"),
-                    g.get("Tanggal_Hijriah", "-"),
-                    g.get("Saros", "-"),
-                    k_row.get("Fase", "-"),
-                    k_row.get("Waktu_UT", "-"),
-                    k_row.get("Waktu_WIB", "-"),
-                    k_row.get("Waktu_WITA", "-"),
-                    k_row.get("Waktu_WIT", "-"),
-                    g.get("Gamma", "-"),
-                    g.get("Magnitudo", "-"),
+                    g.get("Kode", "-"), g.get("Peristiwa", "-"), g.get("Tanggal_WIB", "-"),
+                    g.get("Tanggal_Hijriah", "-"), g.get("Saros", "-"), k_row.get("Fase", "-"),
+                    k_row.get("Waktu_UT", "-"), k_row.get("Waktu_WIB", "-"), k_row.get("Waktu_WITA", "-"),
+                    k_row.get("Waktu_WIT", "-"), g.get("Gamma", "-"), g.get("Magnitudo", "-"),
                     g.get("Durasi_Totalitas", "-") if g.get("Kategori") == "BULAN" else g.get("Durasi_Umbra", "-"),
-                    g.get("Koordinat_Puncak", "-"),
-                    g.get("Cakupan_Global", "-"),
+                    g.get("Koordinat_Puncak", "-"), g.get("Cakupan_Global", "-"),
                 ]
             else:
                 vals = [
-                    g.get("Kode", "-"),
-                    markaz_name,
-                    g.get("Peristiwa", "-"),
-                    g.get("Tanggal_WIB", "-"),
-                    g.get("Status_Markaz", "-"),
-                    k_row.get("Fase", "-"),
-                    k_row.get("Waktu_UT", "-"),
-                    k_row.get("Waktu_Lokal", "-"),
-                    k_row.get("Tinggi", "-"),
-                    k_row.get("Azimut", "-"),
+                    g.get("Kode", "-"), markaz_name, g.get("Peristiwa", "-"), g.get("Tanggal_WIB", "-"),
+                    g.get("Status_Markaz", "-"), k_row.get("Fase", "-"), k_row.get("Waktu_UT", "-"),
+                    k_row.get("Waktu_Lokal", "-"), k_row.get("Tinggi", "-"), k_row.get("Azimut", "-"),
                     k_row.get("Status", "-"),
                 ]
             ws_detail.append(vals)
@@ -252,62 +336,44 @@ def build_eclipse_excel_bytes(eclipses_list: list, mode: str = "GLOBAL", markaz_
     wb.save(out)
     return out.getvalue()
 
-def _write_cell_safe(ws, row: int, col: int, value):
-    for m_range in ws.merged_cells.ranges:
-        if m_range.min_row <= row <= m_range.max_row and m_range.min_col <= col <= m_range.max_col:
-            ws.cell(row=m_range.min_row, column=m_range.min_col).value = value
-            return
-    ws.cell(row=row, column=col).value = value
-
-def build_filled_blanko_xlsx(template_bytes: bytes, eclipses_list: list) -> bytes:
-    base_bytes = eng.fill_kemenag_template_excel(
-        template_bytes=template_bytes,
-        force_0_mdpl=force_0_mdpl,
-        options=mc6_opts,
-        with_dms_symbols=with_symbols,
-    )
-    wb = openpyxl.load_workbook(io.BytesIO(base_bytes))
-    for sname in wb.sheetnames:
-        if "gerhana" in sname.lower():
-            ws = wb[sname]
-            ecl_idx = 0
-            for r_idx in range(1, ws.max_row + 1):
-                val_c = ws.cell(row=r_idx, column=3).value
-                if isinstance(val_c, str) and "moon" in val_c.lower() and "calc" in val_c.lower():
-                    if ecl_idx < len(eclipses_list):
-                        g_item = eclipses_list[ecl_idx]
-                        cells_g = g_item.get("Cells", [])
-                        for offset, cell_val in enumerate(cells_g):
-                            _write_cell_safe(ws, r_idx, 3 + offset, cell_val)
-                        ecl_idx += 1
-    out = io.BytesIO()
-    wb.save(out)
-    return out.getvalue()
-
-tab_2028, tab_1448, tab_gerhana_global, tab_gerhana_lokal, tab_xlsx, tab_ref = st.tabs([
-    "📅 Sheet '2028' (12 Bulan)",
-    "🌙 Sheet 'Rmdn,Sywl,Zul 1448'",
-    "🌐 Gerhana Global 2028 (Format Persis)",
-    "📍 Gerhana Lokal 2028 (Markaz)",
-    "📥 Isi Otomatis File Blanko (.xlsx)",
+(
+    tab_masehi,
+    tab_hijri,
+    tab_vis_map,
+    tab_gerhana_global,
+    tab_gerhana_lokal,
+    tab_xlsx,
+    tab_ref,
+) = st.tabs([
+    f"📅 Sheet '{selected_masehi}' ({len(rows_masehi)} Bulan)",
+    f"🌙 Sheet '{selected_hijri} H' (26 Kolom)",
+    "🗺️ Peta Visibilitas Hilal",
+    f"🌐 Gerhana Global {selected_masehi}",
+    f"📍 Gerhana Lokal {selected_masehi}",
+    "📥 Isi Otomatis Blanko (.xlsx)",
     "📖 Rujukan & 24 Markaz",
 ])
 
-with tab_2028:
-    top_2028_a, top_2028_b = st.columns([2.4, 1.6])
-    top_2028_a.info("Klik ikon **Copy** di pojok kanan kotak kode bulan target, klik sel **Kolom D** (atau **Kolom C**) pada baris **`Moon Calc`** di sheet `2028`, lalu tekan **`Ctrl + V`**.")
-    excel_2028_bytes = build_hilal_excel_bytes(rows_2028, all_details, is_1448=False)
-    top_2028_b.download_button(
-        label="⬇️ Download Excel Sheet '2028' (.xlsx)",
-        data=excel_2028_bytes,
-        file_name="MoonCalc_Rekap_2028_12_Bulan_Kemenag.xlsx",
+with tab_masehi:
+    top_m1, top_m2 = st.columns([2.4, 1.6])
+    top_m1.info(
+        f"Rekap otomatis awal bulan Hijriah yang jatuh pada tahun Masehi **{selected_masehi}** (format 21 kolom). "
+        "Klik **Copy** di pojok kanan kotak kode, lalu paste di sel **Kolom D** (atau **Kolom C**) baris **`Moon Calc`**."
+    )
+    excel_masehi_bytes = build_hilal_excel_bytes(
+        rows_masehi, all_details, sheet_label=f"Siap_Copas_{selected_masehi}", is_26_col=False
+    )
+    top_m2.download_button(
+        label=f"⬇️ Download Excel Sheet '{selected_masehi}' (.xlsx)",
+        data=excel_masehi_bytes,
+        file_name=f"MoonCalc_Rekap_{selected_masehi}_Kemenag.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
         use_container_width=True,
     )
 
     tsv_key_21 = "TSV_21_From_C" if from_c else "TSV_21_From_D"
-    for i, r in enumerate(rows_2028, 1):
+    for i, r in enumerate(rows_masehi, 1):
         with st.container(border=True):
             c1, c2, c3, c4 = st.columns([2, 2.6, 2.6, 2.2])
             c1.markdown(f"**{i}. {r['Bulan_Kemenag']}**")
@@ -320,21 +386,32 @@ with tab_2028:
             c4.caption(r["Status_MABIMS"])
             st.code(r[tsv_key_21], language="text")
 
-with tab_1448:
-    top_1448_a, top_1448_b = st.columns([2.4, 1.6])
-    top_1448_a.info("Format khusus 26 kolom (memuat **Elongasi Toposentrik** lalu **Elongasi Geosentrik**, tanpa kolom Tanggal 29) sesuai sheet **`Rmdn,Sywl,Zul 1448`**.")
-    excel_1448_bytes = build_hilal_excel_bytes(rows_1448, all_details, is_1448=True)
-    top_1448_b.download_button(
-        label="⬇️ Download Excel 'Rmdn,Sywl,Zul 1448' (.xlsx)",
-        data=excel_1448_bytes,
-        file_name="MoonCalc_Rekap_Rmdn_Sywl_Zul_1448H_Kemenag.xlsx",
+with tab_hijri:
+    col_h1, col_h2 = st.columns([2.4, 1.6])
+    mode_hijri_filter = col_h1.radio(
+        f"Filter Bulan Tahun {selected_hijri} H (Format 26 Kolom dengan Elongasi Toposentrik & Geosentrik):",
+        options=["3 Bulan Krusial (Ramadhan, Syawal, Zulhijah)", "Semua 12 Bulan Hijriah"],
+        horizontal=True,
+    )
+    if mode_hijri_filter.startswith("3 Bulan"):
+        rows_hijri = [r for r in rows_hijri_all if r["Hijri_Month_Idx"] in (8, 9, 11)]
+    else:
+        rows_hijri = rows_hijri_all
+
+    excel_hijri_bytes = build_hilal_excel_bytes(
+        rows_hijri, all_details, sheet_label=f"Siap_Copas_{selected_hijri}H", is_26_col=True
+    )
+    col_h2.download_button(
+        label=f"⬇️ Download Excel '{selected_hijri} H' (.xlsx)",
+        data=excel_hijri_bytes,
+        file_name=f"MoonCalc_Rekap_{selected_hijri}H_26Kolom_Kemenag.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
         use_container_width=True,
     )
 
     tsv_key_26 = "TSV_26_From_C" if from_c else "TSV_26_From_D"
-    for i, r in enumerate(rows_1448, 1):
+    for i, r in enumerate(rows_hijri, 1):
         with st.container(border=True):
             c1, c2, c3, c4 = st.columns([2, 2.6, 2.6, 2.2])
             c1.markdown(f"**{i}. {r['Bulan_Kemenag']}**")
@@ -347,18 +424,205 @@ with tab_1448:
             c4.caption(r["Status_MABIMS"])
             st.code(r[tsv_key_26], language="text")
 
-with tab_gerhana_global:
-    st.subheader("🌐 Katalog Hisab Gerhana Global 2028 M (Format Hisab Astronomis Persis)")
+with tab_vis_map:
+    st.subheader("🗺️ Peta Visibilitas Hilal Interaktif Berdasarkan Kriteria Rukyat/Hisab")
     st.caption(
-        "Perhitungan Geosentris Global (UT, WIB, WITA, WIT), fase kontak global P1–P4 / C1–C2, "
-        "koordinat puncak gerhana, wilayah cakupan global, serta file Excel siap copy-paste ke blanko Kemenag."
+        "Visualisasi spasial sebaran visibilitas hilal saat Matahari terbenam (*apparent sunset*) berdasarkan kriteria pilihan "
+        "beserta evaluasi posisi 24 titik pesisir Indonesia."
     )
-    eclipses_global_all = eng.generate_eclipses_2028_mooncalc()
+
+    month_options_map = {f"{r['Bulan_Kemenag']} (Rukyat: {r['Tanggal_29']})": r for r in rows_masehi}
+    if not month_options_map:
+        month_options_map = {f"{r['Bulan_Kemenag']} (Rukyat: {r['Tanggal_29']})": r for r in all_records[:12]}
+
+    vm_c1, vm_c2, vm_c3 = st.columns([2.2, 2.0, 1.8])
+    sel_month_label = vm_c1.selectbox(
+        "1. Pilih Awal Bulan Hijriah:",
+        options=list(month_options_map.keys()),
+    )
+    sel_rec_map = month_options_map[sel_month_label]
+
+    sel_criterion = vm_c2.selectbox(
+        "2. Kriteria Visibilitas Hilal:",
+        options=[
+            "MABIMS (3° & 6.4°)",
+            "Wujudul Hilal (h > 0°)",
+            "Yallop (1997/98 — Parameter q)",
+            "Odeh (2004 — Parameter V)",
+            "Turki 2016 (h ≥ 5° & El.Topo ≥ 8°)",
+        ],
+        index=0,
+    )
+
+    sel_region = vm_c3.selectbox(
+        "3. Cakupan Peta:",
+        options=["Indonesia & Asia Tenggara", "Global (Seluruh Dunia)"],
+        index=0,
+    )
+
+    obs_dt_map = sel_rec_map["Tanggal_29_DT"]
+    grid_data = eng.compute_hilal_visibility_grid(
+        obs_date=obs_dt_map,
+        criterion=sel_criterion,
+        region=sel_region,
+        force_0_mdpl=force_0_mdpl,
+        options=mc6_opts,
+    )
+    df_grid = pd.DataFrame(grid_data)
+
+    markaz_month_rows = [d for d in all_details if d["Bulan_Kemenag"] == sel_rec_map["Bulan_Kemenag"]]
+    df_mkz_map = pd.DataFrame(markaz_month_rows)
+
+    def _eval_markaz_criterion(row_m):
+        h_v = row_m["h_MoonCalc_Deg"]
+        eg_v = row_m["El_Geo_Deg"]
+        et_v = row_m["El_Topo_Deg"]
+        q_v = row_m["Yallop_q"]
+        v_v = row_m["Odeh_V"]
+        u_v = row_m["Umur_Hilal_Jam"]
+        if sel_criterion.startswith("MABIMS"):
+            return "2 - Memenuhi MABIMS" if (u_v > 0 and h_v >= 3.0 and eg_v >= 6.4) else ("1 - Wujud Belum Imkan" if (u_v > 0 and h_v > 0) else "0 - Belum Wujud")
+        if sel_criterion.startswith("Wujudul"):
+            return "2 - Wujudul Hilal" if (u_v > 0 and h_v > 0) else "0 - Belum Wujud"
+        if sel_criterion.startswith("Yallop"):
+            return f"Zona {row_m['Yallop_Zona'].split(':')[0]} (q={q_v})"
+        if sel_criterion.startswith("Odeh"):
+            return f"Zona {row_m['Odeh_Zona'].split(':')[0]} (V={v_v})"
+        return "2 - Memenuhi Turki 2016" if (u_v > 0 and h_v >= 5.0 and et_v >= 8.0) else ("1 - Wujud Belum Turki" if (u_v > 0 and h_v > 0) else "0 - Belum Wujud")
+
+    if not df_mkz_map.empty:
+        df_mkz_map["Evaluasi_Kriteria"] = df_mkz_map.apply(_eval_markaz_criterion, axis=1)
+
+    color_discrete_map = {
+        "0 - Istikmal (Di Bawah Ufuk / Sebelum Ijtimak)": "#DC2626",
+        "0 - Belum Wujud (h ≤ 0° atau Sebelum Ijtimak)": "#DC2626",
+        "0 - Di Bawah Ufuk / Sebelum Ijtimak": "#DC2626",
+        "0 - Zona E/F (Tidak Terlihat)": "#DC2626",
+        "0 - Zona D (Tidak Terlihat)": "#DC2626",
+        "1 - Wujud Belum Imkan (0° < h < 3° atau El < 6,4°)": "#F59E0B",
+        "1 - Wujud Belum Memenuhi Turki 2016": "#F59E0B",
+        "1 - Zona C/D (Perlu Alat Optik)": "#F59E0B",
+        "1 - Zona C (Alat Optik Saja)": "#F59E0B",
+        "2 - Memenuhi MABIMS (Tinggi ≥ 3° & Elongasi ≥ 6,4°)": "#16A34A",
+        "2 - Wujudul Hilal (Sudah Ijtimak & h > 0°)": "#16A34A",
+        "2 - Memenuhi Turki 2016 (h ≥ 5° & El.Topo ≥ 8°)": "#16A34A",
+        "2 - Zona B (Terlihat Jika Langit Cerah)": "#22C55E",
+        "2 - Zona B (Optik / Mata Tajam)": "#22C55E",
+        "3 - Zona A (Mudah Terlihat Mata Telanjang)": "#0F766E",
+        "3 - Zona A (Mata Telanjang)": "#0F766E",
+    }
+
+    fig = px.scatter_geo(
+        df_grid,
+        lat="Lintang",
+        lon="Bujur",
+        color="Status_Kriteria",
+        color_discrete_map=color_discrete_map,
+        hover_name="Status_Kriteria",
+        hover_data={
+            "Lintang": True,
+            "Bujur": True,
+            "h_MoonCalc_DMS": True,
+            "El_Geo_Deg": ":.2f",
+            "El_Topo_Deg": ":.2f",
+            "Umur_Hilal_Jam": ":.2f",
+            "Yallop_q": ":.3f",
+            "Odeh_V": ":.3f",
+            "Status_Kriteria": False,
+        },
+        title=f"Peta Visibilitas Hilal {sel_rec_map['Bulan_Kemenag']} ({sel_rec_map['Tanggal_29']}) — Kriteria {sel_criterion}",
+    )
+
+    if not df_mkz_map.empty:
+        fig.add_trace(
+            go.Scattergeo(
+                lat=df_mkz_map["Lintang"],
+                lon=df_mkz_map["Bujur"],
+                mode="markers",
+                name="24 Markaz Pesisir RI",
+                marker=dict(size=8, color="#0F172A", symbol="diamond", line=dict(width=1, color="#FFFFFF")),
+                text=df_mkz_map["Markaz_Pesisir"] + " | h=" + df_mkz_map["h_MoonCalc_DMS"] + " | " + df_mkz_map["Evaluasi_Kriteria"],
+                hoverinfo="text",
+            )
+        )
+
+    if sel_region == "Indonesia & Asia Tenggara":
+        fig.update_geos(
+            center=dict(lat=-2.5, lon=118.0),
+            projection_scale=4.2,
+            showland=True,
+            landcolor="#F1F5F9",
+            showocean=True,
+            oceancolor="#E0F2FE",
+            showcountries=True,
+            countrycolor="#94A3B8",
+            showcoastlines=True,
+            coastlinecolor="#64748B",
+        )
+    else:
+        fig.update_geos(
+            projection_type="natural earth",
+            showland=True,
+            landcolor="#F1F5F9",
+            showocean=True,
+            oceancolor="#E0F2FE",
+            showcountries=True,
+            countrycolor="#94A3B8",
+            showcoastlines=True,
+            coastlinecolor="#64748B",
+        )
+
+    fig.update_layout(
+        height=540,
+        margin=dict(l=10, r=10, t=50, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=-0.22, xanchor="center", x=0.5),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+    dl_v1, dl_v2 = st.columns([2.4, 1.6])
+    dl_v1.info(
+        f"**Ringkasan Ijtimak:** {sel_rec_map['Ijtimak_Hari']}, {sel_rec_map['Ijtimak_Tanggal']} pukul **{sel_rec_map['Ijtimak_Jam']}** • "
+        f"**Kesimpulan MABIMS Nasional:** **{sel_rec_map['Status_MABIMS']}** (1 {sel_rec_map['Bulan_Kemenag']} = **{sel_rec_map['Awal_Bulan_Hari']}, {sel_rec_map['Awal_Bulan_Tanggal']}**)."
+    )
+    vis_excel_bytes = build_visibility_excel_bytes(df_grid, df_mkz_map, sel_rec_map["Bulan_Kemenag"])
+    safe_b_name = sel_rec_map["Bulan_Kemenag"].replace(" ", "_")
+    dl_v2.download_button(
+        label="⬇️ Download Data Peta & 24 Markaz (.xlsx)",
+        data=vis_excel_bytes,
+        file_name=f"MoonCalc_Peta_Visibilitas_{safe_b_name}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        use_container_width=True,
+    )
+
+    if not df_mkz_map.empty:
+        st.markdown(f"**📋 Evaluasi Kriteria `{sel_criterion}` pada 24 Titik Pesisir Indonesia:**")
+        cols_show = [
+            "Kode", "Markaz_Pesisir", "Zona", "Ghurub_Lokal", "h_MoonCalc_DMS",
+            "El_Geo_DMS", "El_Topo_DMS", "Umur_Hilal_Jam", "Yallop_q", "Odeh_V", "Evaluasi_Kriteria",
+        ]
+        st.dataframe(df_mkz_map[cols_show], use_container_width=True, hide_index=True)
+
+with tab_gerhana_global:
+    st.subheader(f"🌐 Katalog Hisab Gerhana Global {selected_masehi} M (Format Hisab Astronomis Persis)")
+    st.caption(
+        "Pemindaian otomatis seluruh gerhana Bulan & Matahari dalam tahun terpilih (UT, WIB, WITA, WIT), fase kontak global, "
+        "koordinat puncak gerhana, serta file Excel siap copy-paste ke blanko Kemenag."
+    )
+    eclipses_global_all = eng.generate_eclipses_for_year(
+        target_year=selected_masehi, options=mc6_opts, records_list=all_records
+    )
 
     col_f1, col_f2 = st.columns([2.2, 1.8])
+    n_bulan = sum(1 for g in eclipses_global_all if g.get("Kategori") == "BULAN")
+    n_matahari = sum(1 for g in eclipses_global_all if g.get("Kategori") == "MATAHARI")
     kat_filter = col_f1.radio(
-        "Filter Kategori Gerhana (Format PERSIS):",
-        options=["Semua (5 Gerhana)", "Gerhana Bulan (3)", "Gerhana Matahari (2)"],
+        f"Filter Kategori Gerhana {selected_masehi}:",
+        options=[
+            f"Semua ({len(eclipses_global_all)} Gerhana)",
+            f"Gerhana Bulan ({n_bulan})",
+            f"Gerhana Matahari ({n_matahari})",
+        ],
         horizontal=True,
     )
     if kat_filter.startswith("Gerhana Bulan"):
@@ -370,9 +634,9 @@ with tab_gerhana_global:
 
     excel_global_bytes = build_eclipse_excel_bytes(eclipses_global, mode="GLOBAL")
     col_f2.download_button(
-        label="⬇️ Download Excel Gerhana Global (.xlsx)",
+        label=f"⬇️ Download Excel Gerhana Global {selected_masehi} (.xlsx)",
         data=excel_global_bytes,
-        file_name="MoonCalc_Gerhana_Global_2028_Kemenag.xlsx",
+        file_name=f"MoonCalc_Gerhana_Global_{selected_masehi}_Kemenag.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
         use_container_width=True,
@@ -391,7 +655,7 @@ with tab_gerhana_global:
             )
             if "TERAMATI PENUH" in g.get("Visibilitas", ""):
                 top2.success(f"🇮🇩 {g.get('Visibilitas', '-')}")
-            elif "Teramati sebagai" in g.get("Visibilitas", ""):
+            elif "Teramati" in g.get("Visibilitas", ""):
                 top2.warning(f"🇮🇩 {g.get('Visibilitas', '-')}")
             else:
                 top2.info(f"🇮🇩 {g.get('Visibilitas', '-')}")
@@ -425,25 +689,27 @@ with tab_gerhana_global:
             st.code(g.get(tsv_key_g, ""), language="text")
 
 with tab_gerhana_lokal:
-    st.subheader("📍 Hisab Visibilitas Gerhana Lokal 2028 M (Toposentris Markaz)")
+    st.subheader(f"📍 Hisab Visibilitas Gerhana Lokal {selected_masehi} M (Toposentris Markaz)")
     markaz_map = {f"{p['kode']} — {p['nama']} ({p['zona']})": p for p in eng.COASTAL_POINTS_0MDPL}
 
     col_l1, col_l2 = st.columns([2.2, 1.8])
     sel_markaz_label = col_l1.selectbox(
         "Pilih Markaz Pengamatan Lokal:",
         options=list(markaz_map.keys()),
-        index=9,  # Pantai Marina / Mangkang, Semarang
+        index=9,
     )
     sel_markaz = markaz_map[sel_markaz_label]
-    eclipses_lokal = eng.generate_eclipses_2028_mooncalc(markaz=sel_markaz)
+    eclipses_lokal = eng.generate_eclipses_for_year(
+        target_year=selected_masehi, markaz=sel_markaz, options=mc6_opts, records_list=all_records
+    )
 
     safe_mkz = sel_markaz["nama"].replace("/", "-").replace(",", "").replace(" ", "_")
     excel_lokal_bytes = build_eclipse_excel_bytes(eclipses_lokal, mode="LOKAL", markaz_name=sel_markaz["nama"])
     col_l2.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
     col_l2.download_button(
-        label="⬇️ Download Excel Gerhana Lokal (.xlsx)",
+        label=f"⬇️ Download Excel Gerhana Lokal {selected_masehi} (.xlsx)",
         data=excel_lokal_bytes,
-        file_name=f"MoonCalc_Gerhana_Lokal_2028_{safe_mkz}.xlsx",
+        file_name=f"MoonCalc_Gerhana_Lokal_{selected_masehi}_{safe_mkz}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
         use_container_width=True,
@@ -455,7 +721,7 @@ with tab_gerhana_lokal:
         with st.container(border=True):
             h1, h2 = st.columns([2.5, 1.5])
             h1.markdown(f"### {ikon} {idx_g}. {g.get('Peristiwa', '-')} ({g.get('Tanggal_WIB', '-')})")
-            if "TERAMATI PENUH" in status_mkz:
+            if "TERAMATI PENUH" in status_mkz or "TERAMATI DI" in status_mkz:
                 h2.success(f"**{status_mkz}**")
             elif "TERAMATI SEBAGIAN" in status_mkz:
                 h2.warning(f"**{status_mkz}**")
@@ -465,33 +731,68 @@ with tab_gerhana_lokal:
             st.dataframe(pd.DataFrame(g.get("Kontak_Lokal", [])), use_container_width=True, hide_index=True)
 
 with tab_xlsx:
-    st.subheader("Isi Otomatis Seluruh Sheet pada File Blanko Kemenag (.xlsx)")
-    up = st.file_uploader("Unggah file `16.18 - Rekap Hasil Sinkronisasi 2026.xlsx`:", type=["xlsx"])
+    st.subheader("Isi Otomatis Seluruh Sheet pada File Blanko Kemenag (.xlsx) — Adaptif Semua Tahun")
+    st.caption(
+        "Mendukung file blanko Kemenag tahun mana pun: mesin otomatis membaca nama bulan & tahun di Kolom B, "
+        "mendeteksi apakah tabel menggunakan format 21 kolom atau 26 kolom (dengan Elongasi Toposentrik), "
+        "dan mengisi baris 'Moon Calc' termasuk sheet Gerhana."
+    )
+    up = st.file_uploader("Unggah file Blanko Rekap Sinkronisasi Kemenag (.xlsx):", type=["xlsx"])
     if up is not None:
-        eclipses_default = eng.generate_eclipses_2028_mooncalc()
-        out_bytes = build_filled_blanko_xlsx(up.getvalue(), eclipses_default)
-        st.success("Selesai! Seluruh baris 'Moon Calc' di sheet '2028', 'Rmdn,Sywl,Zul 1448', dan 'Gerhana' telah terisi.")
+        eclipses_for_fill = eng.generate_eclipses_for_year(
+            target_year=selected_masehi, options=mc6_opts, records_list=all_records
+        )
+        out_bytes = eng.fill_kemenag_template_excel(
+            template_bytes=up.getvalue(),
+            force_0_mdpl=force_0_mdpl,
+            options=mc6_opts,
+            with_dms_symbols=with_symbols,
+            start_year=min_scan_y,
+            end_year=max_scan_y,
+            eclipses_list=eclipses_for_fill,
+        )
+        base_fname = up.name.rsplit(".", 1)[0]
+        st.success(f"Selesai! Seluruh baris 'Moon Calc' pada '{up.name}' telah diisi otomatis sesuai format kolom masing-masing sheet.")
         st.download_button(
             label="⬇️ Unduh File Blanko Kemenag Terisi MoonCalc (.xlsx)",
             data=out_bytes,
-            file_name="16.18 - Rekap Hasil Sinkronisasi 2026 (MoonCalc Terisi).xlsx",
+            file_name=f"{base_fname} (MoonCalc Terisi).xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
         )
 
 with tab_ref:
-    st.subheader("Naskah Rujukan Sistem Hisab & Algoritma (Butir D Surat Tugas Kemenag)")
+    st.subheader(f"Naskah Rujukan Sistem Hisab & Algoritma (Tahun Sinkronisasi {selected_masehi} M / {selected_hijri} H)")
+    dt_desc = (
+        "polinomial asli MoonCalc 6.0 (Dr. Monzur Ahmed, 2001)"
+        if dt_mode == "MC6"
+        else f"nilai ΔT terkalibrasi sebesar {dt_custom:.2f} detik"
+    )
     st.code(
-        "Sistem Hisab: Moon Calculator (MoonCalc) Version 6.0\n"
+        f"Sistem Hisab: Moon Calculator (MoonCalc) Version 6.0 — Sinkronisasi Tahun {selected_masehi} M / {selected_hijri} H\n"
         "Penyusun: Dr. Monzur Ahmed (Rilis: 10 Oktober 2001)\n"
         "Rujukan Algoritma Utama: Jean Meeus, Astronomical Algorithms (Willmann-Bell, 1991/1999) & "
         "Peter Duffett-Smith, Practical Astronomy with your Calculator (Cambridge University Press).\n"
-        "Spesifikasi Perhitungan: Koordinat Matahari dan Bulan toposentris dengan koreksi paralaks "
-        "ellipsoid Bumi (f = 1/298.257), koreksi refraksi atmosfer standar (T = 25°C, P = 1010 mb), "
-        "waktu terbenam Matahari/Bulan semu (apparent sunset: tepi atas piringan menyentuh ufuk pada elevasi 0 mdpl), "
-        "serta evaluasi visibilitas hilal Yallop (1997/98) pada Best Time (Ts + 4/9 Lag) dan kriteria MABIMS (3° & 6,4°).",
+        f"Spesifikasi Perhitungan: Koordinat Matahari dan Bulan toposentris dengan koreksi paralaks "
+        f"ellipsoid Bumi (f = 1/298.257), koreksi refraksi atmosfer standar (T = {temp_c:.1f}°C, P = {pressure_mb:.0f} mb), "
+        f"ΔT menggunakan {dt_desc}, waktu terbenam Matahari/Bulan semu (apparent sunset: tepi atas piringan menyentuh ufuk "
+        f"pada elevasi {'0 mdpl' if force_0_mdpl else 'aktual markaz'}), serta evaluasi visibilitas hilal Yallop (1997/98) "
+        "pada Best Time (Ts + 4/9 Lag) dan kriteria MABIMS (3° & 6,4°).",
         language="text",
     )
+    st.divider()
+    st.subheader("📊 Rincian Perhitungan 24 Titik Pesisir Ekstrem Indonesia (0 mdpl)")
     df_det = pd.DataFrame(all_details)
-    sel_b = st.selectbox("Lihat Rincian 24 Titik Pesisir (0 mdpl) per Bulan:", list(dict.fromkeys(df_det["Bulan_Kemenag"])))
+    col_r1, col_r2 = st.columns([2.2, 1.8])
+    sel_b = col_r1.selectbox("Pilih Bulan Hijriah untuk Ditampilkan:", list(dict.fromkeys(df_det["Bulan_Kemenag"])))
+    excel_markaz_bytes = build_markaz_excel_bytes(all_details, selected_bulan=sel_b)
+    col_r2.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+    col_r2.download_button(
+        label="⬇️ Download Excel 24 Markaz Semua Bulan (.xlsx)",
+        data=excel_markaz_bytes,
+        file_name=f"MoonCalc_Rincian_24_Titik_Pesisir_{selected_masehi}M_{selected_hijri}H.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        use_container_width=True,
+    )
     st.dataframe(df_det[df_det["Bulan_Kemenag"] == sel_b], use_container_width=True, hide_index=True)
